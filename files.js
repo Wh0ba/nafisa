@@ -58,11 +58,12 @@ export function openFiles(ctx) {
     for (const s of sections)
         select.add(new Option(s, s, false, false));
     const file = input('file');
-    file.accept = '.db,.sqlite,.csv,.json';
+    // Leave the native picker unrestricted. Validate selected files locally.
+    const databaseName = /\.(db|sqlite|sqflite|sqlite3)$/i;
     file.onchange = () => {
         fileReset();
         message.textContent = '';
-        if (/\.(db|sqlite)$/i.test(file.files?.[0]?.name ?? ''))
+        if (databaseName.test(file.files?.[0]?.name ?? ''))
             read.click();
     };
     function preview(data, summary, restore = false) {
@@ -85,7 +86,7 @@ export function openFiles(ctx) {
         const f = file.files?.[0];
         check(f && f.size <= dbLimit, 'اختاري ملفاً حتى 20 ميغابايت');
         const contents = await f.arrayBuffer();
-        const isDB = /\.(db|sqlite)$/i.test(f.name) ||
+        const isDB = databaseName.test(f.name) ||
             new TextDecoder().decode(contents.slice(0, 15)) === 'SQLite format 3';
         check(isDB || f.size <= limit);
         if (isDB && new DataView(contents).getUint32(60) === 0) {
