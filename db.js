@@ -1,0 +1,147 @@
+import { check, initial, openDay, today, } from './domain.js';
+let db;
+const keys = {
+    settings: 'key',
+    years: 'label',
+    sections: ['year', 'code'],
+    students: 'id',
+    enrollments: ['year', 'id'],
+    attendance: ['year', 'id', 'date'],
+};
+const names = Object.keys(keys);
+function request(r) {
+    return new Promise((ok, no) => {
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => no(r.error);
+    });
+}
+export async function start() {
+    const r = indexedDB.open('nafisa', 2);
+    r.onupgradeneeded = (e) => {
+        const b = r.result;
+        if (e.oldVersion < 1) {
+            for (const n of names)
+                b.createObjectStore(n, { keyPath: keys[n] });
+            const t = r.transaction;
+            t.objectStore('settings').put({ ...initial(), key: 'app' });
+            t.objectStore('enrollments').createIndex('class', ['year', 'section']);
+            t.objectStore('attendance').createIndex('date', ['year', 'date']);
+        }
+        const a = r.transaction.objectStore('attendance');
+        a.createIndex('student', ['year', 'id']);
+        a.createIndex('origin', ['year', 'section', 'date']);
+    };
+    db = await request(r);
+    db.onversionchange = () => db.close();
+}
+async function run(write, fn) {
+    const t = db.transaction(names, write ? 'readwrite' : 'readonly');
+    const done = new Promise((ok, no) => {
+        t.oncomplete = () => ok();
+        t.onabort = () => no(t.error);
+    });
+    try {
+        const result = await fn((n) => t.objectStore(n));
+        await done;
+        return result;
+    }
+    catch (e) {
+        try {
+            t.abort();
+        }
+        catch { }
+        await done.catch(() => { });
+        throw e;
+    }
+}
+async function settings(s) {
+    const { key, ...rest } = await request(s('settings').get('app'));
+    return rest;
+}
+export const info = () => run(false, async (s) => ({
+    app: await settings(s),
+    years: await request(s('years').getAll()),
+    empty: !(await request(s('students').count())),
+}));
+export const snapshot = () => run(false, async (s) => Object.fromEntries(await Promise.all(names.map(async (n) => [
+    n,
+    n === 'settings' ? await settings(s) : await request(s(n).getAll()),
+]))));
+export const roster = (year, section) => run(false, async (s) => {
+    const rows = await request(s('enrollments').index('class').getAll([year, section]));
+    return Promise.all(rows
+        .filter((x) => x.active)
+        .sort((a, b) => a.index - b.index)
+        .map(async (x) => ({
+        ...x,
+        ...(await request(s('students').get(x.id))),
+    })));
+});
+export const windowMarks = (year, a, b) => run(false, (s) => request(s('attendance')
+    .index('date')
+    .getAll(IDBKeyRange.bound([year, a], [year, b]))));
+async function commit(token, change, dirty = true) {
+    return run(true, async (s) => {
+        const old = await settings(s);
+        check(old.token === token, 'تغيّرت البيانات في نافذة أخرى، أعيدي التحميل');
+        const a = await change(s, old);
+        if (dirty)
+            a.revision++;
+        a.token = crypto.randomUUID();
+        a.stamp = Math.max(Date.now(), old.stamp);
+        s('settings').put({ ...a, key: 'app' });
+        return a;
+    });
+}
+export const configure = (a, dirty = true) => commit(a.token, async () => ({ ...a }), dirty);
+export const replace = (data, token, restore = false) => commit(token, async (s, current) => {
+    if (!restore)
+        check(current.revision === data.settings.revision);
+    for (const n of names)
+        if (n !== 'settings') {
+            if (restore) {
+                s(n).clear();
+                for (const x of data[n])
+                    s(n).add(x);
+            }
+            else if (n === 'attendance') {
+                // Only seed records get the new revision. Roster changes never rewrite marks.
+                for (const x of data.attendance)
+                    if (x.revision === current.revision + 1)
+                        s(n).add(x);
+            }
+            else
+                for (const x of data[n])
+                    s(n).put(x);
+        }
+    return { ...data.settings };
+});
+export function mark(token, id, date, section, from, to) {
+    return commit(token, async (s, a) => {
+        const year = a.year;
+        const y = await request(s('years').get(year));
+        const e = await request(s('enrollments').get([year, id]));
+        check(e.active &&
+            section === e.section &&
+            openDay(date) &&
+            date >= y.startsOn &&
+            date <= y.endsOn &&
+            (to === null || to === 'M' || (to === 'G' && date <= today())));
+        const store = s('attendance'), key = [year, id, date];
+        const old = await request(store.get(key));
+        check((old?.mark ?? null) === from);
+        if (!to)
+            store.delete(key);
+        else
+            store.put({
+                year,
+                id,
+                date,
+                section,
+                mark: to,
+                updated: new Date().toISOString(),
+                revision: a.revision + 1,
+            });
+        return a;
+    });
+}

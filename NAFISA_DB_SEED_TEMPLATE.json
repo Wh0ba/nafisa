@@ -1,0 +1,27 @@
+{
+  "format": "nafisa-attendance-seed",
+  "schemaVersion": 1,
+  "schoolName": "متوسطة السيدة نفيسة للبنات",
+  "registerTitle": "سجل غيابات الطلبة",
+  "timeZone": "Asia/Baghdad",
+  "schoolYear": {
+    "label": "",
+    "startsOn": null,
+    "endsOn": null
+  },
+  "sections": [
+    "1ا",
+    "1ب",
+    "1ج",
+    "1د",
+    "2ا",
+    "2ب",
+    "2ج",
+    "3ا",
+    "3ب",
+    "3ج",
+    "3د"
+  ],
+  "students": [],
+  "attendance": []
+}
