@@ -55,8 +55,62 @@ export async function register(root, y, section, a, save, share, idle, signal) {
         area.append(row);
         return row;
     });
-    let center = home, first = 0, last = 0, generation = 0, anchors = [];
-    const marks = new Map();
+    const searchBar = el('div', '', 'roster-search');
+    const search = el('input');
+    search.type = 'search';
+    search.placeholder = 'بحث بالاسم أو التسلسل';
+    search.ariaLabel = search.placeholder;
+    search.autocomplete = 'off';
+    search.spellcheck = false;
+    search.enterKeyHint = 'search';
+    const clear = button('×', () => {
+        search.value = '';
+        filterRows();
+        search.blur();
+    });
+    clear.ariaLabel = 'مسح البحث';
+    clear.hidden = true;
+    const empty = el('p', 'لا توجد نتائج', 'no-match');
+    empty.setAttribute('role', 'status');
+    empty.hidden = true;
+    area.append(empty);
+    searchBar.append(search, clear);
+    root.append(searchBar);
+    // Normalize only the lookup text. Never change the stored spelling or index.
+    function normalize(value) {
+        return value
+            .toLowerCase()
+            .replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) & 15))
+            .replace(/[ـً-ْٰ]/g, '')
+            .replace(/[أإآٱ]/g, 'ا')
+            .replace(/ى/g, 'ي')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+    const keys = students.map((s) => normalize(s.name));
+    function filterRows() {
+        clearTimeout(resetTimer);
+        if (focused)
+            focusRow();
+        const query = normalize(search.value);
+        const byNumber = /^\d+$/.test(query);
+        let any = false;
+        rows.forEach((row, i) => {
+            row.hidden = byNumber
+                ? students[i].index !== Number(query)
+                : !keys[i].includes(query);
+            if (!row.hidden)
+                any = true;
+        });
+        empty.hidden = any || !query;
+        clear.hidden = !search.value;
+        area.scrollTop = 0;
+    }
+    search.oninput = filterRows;
+    search.onkeydown = (e) => {
+        if (e.key === 'Enter')
+            search.blur();
+    };
     function paint(b, name, d, m) {
         b.textContent = m === 'G' ? 'غ' : m === 'M' ? 'م' : '';
         b.dataset.mark = m ?? '';
@@ -69,89 +123,114 @@ export async function register(root, y, section, a, save, share, idle, signal) {
             warning ? 'تنبيه غياب مستقبلي' : '',
         ].join(' ');
     }
-    function position() {
-        if (signal.aborted)
-            return;
-        const target = anchors[center - first];
-        if (!target)
-            return;
-        const r = target.getBoundingClientRect();
-        area.scrollBy({
-            left: r.left +
-                r.width / 2 -
-                (area.getBoundingClientRect().left +
-                    (area.clientWidth - corner.offsetWidth) / 2),
-            behavior: 'instant',
-        });
-    }
-    // Reflow can resnap to the old column before the new widths take effect.
-    let layoutFrame = 0;
-    function alignLayout() {
-        cancelAnimationFrame(layoutFrame);
-        area.style.scrollSnapType = 'none';
-        position();
-        layoutFrame = requestAnimationFrame(() => {
-            position();
-            area.style.removeProperty('scroll-snap-type');
-        });
-    }
-    function label(i) {
-        center = i;
-        date.value = dates[i];
-        months.value = dates[i].slice(0, 7);
-        anchors.forEach((h, j) => h.classList.toggle('center', j + first === i));
-    }
-    async function jump(i) {
-        intent = false;
-        reset = false;
-        const ticket = ++generation;
-        const start = Math.max(0, i - 6), end = Math.min(dates.length - 1, i + 6);
-        area.setAttribute('aria-busy', 'true');
-        await idle();
-        const records = await windowMarks(y.label, dates[start], dates[end]);
-        if (ticket !== generation || signal.aborted)
-            return;
-        marks.clear();
-        for (const r of records)
-            if (ids.has(r.id))
-                marks.set(r.id + '|' + r.date, r.mark);
-        first = start;
-        last = end;
-        const prev = dates.filter((d) => d < now).at(-1), future = dates.find((d) => d > now);
-        const cols = dates.slice(first, last + 1).map((d) => {
-            const t = utc(d), tone = d === now
-                ? 'today'
-                : d < now
-                    ? d === prev
-                        ? 'previous'
-                        : 'past'
-                    : d === future
-                        ? 'next'
-                        : 'future';
-            const h = el('div', '', 'day ' + tone);
-            h.ariaLabel = full.format(t);
-            h.append(el('small', month.format(t)), el('b', number.format(t)), el('span', weekday.format(t)));
-            return { d, tone, h };
-        });
-        anchors = cols.map((c) => c.h);
-        for (const [j, row] of [head, ...rows].entries()) {
-            const children = cols.map(({ d, tone, h }) => {
-                if (!j)
-                    return h;
-                const s = students[j - 1], b = el('button', '', 'cell ' + tone);
-                b.dataset.date = d;
-                b.dataset.student = String(j - 1);
-                paint(b, s.name, d, marks.get(s.id + '|' + d) ?? null);
-                return b;
+    // The DOM contains only visible slots. Overscan lives in the data cache.
+    let center = home, count = 0, first = 0, last = -1, generation = 0;
+    let requested = home;
+    const marks = new Map();
+    const prev = dates.filter((d) => d < now).at(-1), future = dates.find((d) => d > now);
+    const earlier = button('→', () => move(-1)), later = button('←', () => move(1));
+    earlier.ariaLabel = 'يوم الدوام السابق';
+    later.ariaLabel = 'يوم الدوام التالي';
+    const arrows = el('div', '', 'day-nav');
+    arrows.append(earlier, later);
+    corner.append(arrows);
+    function renderSlots() {
+        date.value = dates[center];
+        months.value = dates[center].slice(0, 7);
+        earlier.disabled = center === 0;
+        later.disabled = center === dates.length - 1;
+        const mid = Math.floor(count / 2);
+        for (let j = 0; j < count; j++) {
+            const d = dates[center + j - mid];
+            const h = head.children[j + 1];
+            const tone = !d
+                ? 'inactive'
+                : d === now
+                    ? 'today'
+                    : d < now
+                        ? d === prev
+                            ? 'previous'
+                            : 'past'
+                        : d === future
+                            ? 'next'
+                            : 'future';
+            h.className = 'day ' + tone + (j === mid ? ' center' : '');
+            if (d) {
+                const t = utc(d);
+                h.ariaLabel = full.format(t);
+                h.dataset.date = d;
+                h.children[0].textContent = month.format(t);
+                h.children[1].textContent = number.format(t);
+                h.children[2].textContent = weekday.format(t);
+            }
+            else {
+                h.ariaLabel = 'خارج العام الدراسي';
+                delete h.dataset.date;
+                for (const node of h.children)
+                    node.textContent = '';
+            }
+            rows.forEach((row, k) => {
+                const b = row.children[j + 1], s = students[k];
+                b.className = 'cell ' + tone;
+                b.disabled = !d;
+                if (d) {
+                    b.dataset.date = d;
+                    paint(b, s.name, d, marks.get(s.id + '|' + d) ?? null);
+                }
+                else {
+                    delete b.dataset.date;
+                    delete b.dataset.mark;
+                    b.textContent = '';
+                    b.ariaLabel = 'خارج العام الدراسي';
+                }
             });
-            // Keep name nodes mounted so focus and sticky positioning survive paging.
-            while (row.children.length > 1)
-                row.lastChild.remove();
-            row.append(el('div', '', 'pad'), ...children, el('div', '', 'pad'));
         }
-        label(i);
-        alignLayout();
+    }
+    let resetTimer = 0;
+    async function jump(i) {
+        clearTimeout(resetTimer);
+        const ticket = ++generation;
+        requested = Math.max(0, Math.min(dates.length - 1, i));
+        const target = requested;
+        // Cache two days on each side even while showing just one column.
+        if (Math.max(0, target - 2) < first ||
+            Math.min(dates.length - 1, target + 2) > last) {
+            const start = Math.max(0, target - 6), end = Math.min(dates.length - 1, target + 6);
+            area.setAttribute('aria-busy', 'true');
+            try {
+                await idle();
+                if (ticket !== generation || signal.aborted)
+                    return;
+                const records = await windowMarks(y.label, dates[start], dates[end]);
+                if (ticket !== generation || signal.aborted)
+                    return;
+                marks.clear();
+                for (const r of records)
+                    if (ids.has(r.id))
+                        marks.set(r.id + '|' + r.date, r.mark);
+                first = start;
+                last = end;
+            }
+            catch {
+                if (ticket === generation) {
+                    requested = center;
+                    area.removeAttribute('aria-busy');
+                    date.value = dates[center];
+                    months.value = dates[center].slice(0, 7);
+                    document.querySelector('#notice').textContent =
+                        'تعذر تحميل التواريخ، أعيدي المحاولة';
+                }
+                return;
+            }
+        }
+        center = target;
+        renderSlots();
         area.removeAttribute('aria-busy');
+    }
+    function move(delta) {
+        if (focused)
+            focusRow();
+        void jump(requested + delta);
     }
     date.onchange = () => {
         if (date.value)
@@ -159,121 +238,147 @@ export async function register(root, y, section, a, save, share, idle, signal) {
     };
     months.onchange = () => void jump(nearest(dates, months.value + '-01'));
     function size() {
-        const w = area.clientWidth, rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const w = area.clientWidth;
+        if (!w)
+            return;
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
         const min = Math.max(44, Math.ceil(2.75 * rem));
-        const count = w >= 5 * (min + 3) + 120 ? 5 : w >= 3 * (min + 3) + 120 ? 3 : 1;
-        const names = Math.min(w - count * (min + 3), Math.max(120, Math.min(230, w * 0.41)));
-        area.style.setProperty('--names', names + 'px');
-        area.style.setProperty('--step', (w - names) / count + 'px');
-        area.style.setProperty('--pad', ((w - names) * (count - 1)) / (2 * count) + 'px');
-        alignLayout();
+        const visible = w >= 5 * (min + 3) + 120 ? 5 : w >= 3 * (min + 3) + 120 ? 3 : 1;
+        area.style.setProperty('--names', Math.min(w - visible * (min + 3), Math.max(120, Math.min(230, w * 0.41))) + 'px');
+        if (visible === count)
+            return;
+        count = visible;
+        area.style.setProperty('--columns', String(count));
+        for (const [k, row] of [head, ...rows].entries()) {
+            while (row.children.length > count + 1)
+                row.lastElementChild.remove();
+            while (row.children.length < count + 1) {
+                if (k === 0) {
+                    const h = el('div', '', 'day');
+                    h.append(el('small'), el('b'), el('span'));
+                    row.append(h);
+                }
+                else {
+                    const b = el('button', '', 'cell');
+                    b.disabled = true;
+                    b.dataset.student = String(k - 1);
+                    row.append(b);
+                }
+            }
+        }
+        if (last >= 0)
+            renderSlots();
     }
     const observer = new ResizeObserver(size);
     observer.observe(area);
-    signal.addEventListener('abort', () => observer.disconnect());
-    let x = 0, top = 0, onName = false, drag = false, reset = false, timer = 0, active = false, intent = false;
-    function settle() {
-        clearTimeout(timer);
-        timer = window.setTimeout(() => {
-            if (active || !intent || !anchors.length || signal.aborted)
-                return;
-            intent = false;
-            if (reset) {
-                reset = false;
-                void jump(home);
-                return;
-            }
-            const mid = area.getBoundingClientRect().left +
-                (area.clientWidth - corner.offsetWidth) / 2;
-            const diff = (h) => Math.abs(h.getBoundingClientRect().left + h.offsetWidth / 2 - mid);
-            const i = first +
-                anchors.indexOf(anchors.reduce((best, h) => (diff(h) < diff(best) ? h : best)));
-            label(i);
-            if ((i - first <= 2 && first > 0) ||
-                (last - i <= 2 && last < dates.length - 1))
-                void jump(i);
-        }, 160);
-    }
-    function scrollIntent(vertical) {
-        intent = true;
+    signal.addEventListener('abort', () => {
+        observer.disconnect();
+        clearTimeout(resetTimer);
+    });
+    let startX = 0, startY = 0, active = null, drag = false, onName = false, vertical = false;
+    const nameTarget = (e) => !!e.target.closest('button.name');
+    function verticalIntent() {
+        vertical = true;
         if (focused)
             focusRow();
-        if (vertical && onName && a.reset)
-            reset = true;
-        settle();
+        clearTimeout(resetTimer);
+        resetTimer = window.setTimeout(() => {
+            vertical = false;
+            if (onName && a.reset && requested !== home && !signal.aborted)
+                void jump(home);
+        }, 180);
     }
-    area.addEventListener('focusin', (e) => {
-        if (e.target.matches('.cell') && !active) {
-            intent = true;
-            onName = false;
-            settle();
-        }
-    });
-    const nameTarget = (e) => !!e.target.closest('button.name');
     area.onpointerdown = (e) => {
         if (!e.isPrimary) {
+            active = null;
             drag = true;
             return;
         }
-        active = true;
+        clearTimeout(resetTimer);
+        active = e.pointerId;
         drag = false;
+        vertical = false;
         onName = nameTarget(e);
-        x = e.clientX;
-        top = e.clientY;
+        startX = e.clientX;
+        startY = e.clientY;
     };
     area.onpointermove = (e) => {
-        if (!active || drag)
+        if (active !== e.pointerId || drag)
             return;
-        const dx = Math.abs(e.clientX - x), dy = Math.abs(e.clientY - top);
+        const dx = Math.abs(e.clientX - startX), dy = Math.abs(e.clientY - startY);
         if (Math.max(dx, dy) > 9) {
             drag = true;
-            scrollIntent(dy > dx);
+            if (focused)
+                focusRow();
+            if (dy > dx)
+                verticalIntent();
         }
     };
-    let lastY = 0;
-    area.onpointercancel = () => {
-        active = false;
-        drag = true;
-        intent = true;
-        settle();
-    };
-    window.addEventListener('pointerup', () => {
-        if (active) {
-            active = false;
-            settle();
+    window.addEventListener('pointerup', (e) => {
+        if (active !== e.pointerId)
+            return;
+        active = null;
+        const dx = e.clientX - startX, dy = e.clientY - startY;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) > 9)
+            drag = true;
+        if (!vertical &&
+            !onName &&
+            Math.abs(dx) >= 28 &&
+            Math.abs(dx) > Math.abs(dy) * 1.5) {
+            move(Math.sign(dx) *
+                Math.min(count, Math.max(1, Math.round(Math.abs(dx) / 65))));
         }
     }, { signal });
+    area.onpointercancel = () => {
+        active = null;
+        drag = true;
+        vertical = true;
+    };
     area.addEventListener('scroll', () => {
-        if ((intent || active) && !area.hasAttribute('aria-busy')) {
-            if (active)
-                drag = true;
-            scrollIntent(area.scrollTop !== lastY);
+        if (active !== null || vertical) {
+            drag = true;
+            verticalIntent();
         }
-        lastY = area.scrollTop;
     }, { passive: true });
+    let wheelAt = -Infinity;
     area.addEventListener('wheel', (e) => {
+        if (e.ctrlKey)
+            return;
         onName = nameTarget(e);
-        scrollIntent(Math.abs(e.deltaY) > Math.abs(e.deltaX));
-    }, { passive: true });
+        if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+            e.preventDefault();
+            if (performance.now() - wheelAt > 140)
+                move(-Math.sign(e.deltaX));
+            wheelAt = performance.now();
+        }
+        else if (e.deltaY)
+            verticalIntent();
+    }, { passive: false });
     area.onkeydown = (e) => {
-        if (/^(Arrow|Page|Home|End)/.test(e.key)) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            move(e.key === 'ArrowLeft' ? 1 : -1);
+        }
+        else if (/^(ArrowUp|ArrowDown|Page|Home|End)/.test(e.key)) {
             onName = nameTarget(e);
-            scrollIntent(!/Left|Right/.test(e.key));
+            verticalIntent();
         }
     };
     area.onclick = (e) => {
         const b = e.target.closest('button');
-        if (!b || (drag && e.detail) || area.hasAttribute('aria-busy'))
+        if (!b ||
+            b.disabled ||
+            (drag && e.detail) ||
+            area.hasAttribute('aria-busy'))
             return;
         if (b.classList.contains('name')) {
-            intent = false;
-            reset = false;
             focusRow(b.parentElement);
             return;
         }
-        intent = false;
-        reset = false;
-        const s = students[Number(b.dataset.student)], d = b.dataset.date, k = s.id + '|' + d, from = marks.get(k) ?? null, to = next(from, d);
+        if (!b.dataset.date)
+            return;
+        const s = students[Number(b.dataset.student)], d = b.dataset.date, k = s.id + '|' + d;
+        const from = marks.get(k) ?? null, to = next(from, d);
         marks.set(k, to);
         paint(b, s.name, d, to);
         save(s.id, d, from, to);

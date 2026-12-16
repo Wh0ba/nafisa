@@ -14,6 +14,18 @@
 }
 * {
   box-sizing: border-box;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+html,
+body,
+dialog,
+button,
+a,
+input,
+select {
+  touch-action: pan-x pan-y;
 }
 body {
   margin: 0;
@@ -252,19 +264,31 @@ footer {
 .controls button {
   background: var(--pale);
 }
+.controls input,
+.controls select,
+dialog input,
+dialog select {
+  font-size: max(16px, 1rem);
+}
+.controls input,
+.controls select {
+  width: min(40%, 11rem);
+}
 .grid {
   flex: 1;
   min-height: 142px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  touch-action: pan-y;
+  min-width: 0;
   position: relative;
-  scroll-snap-type: x mandatory;
-  scroll-padding-inline-start: var(--names);
   overflow-anchor: none;
   overscroll-behavior: contain;
 }
 .row {
-  display: flex;
-  width: max-content;
+  display: grid;
+  width: 100%;
+  grid-template-columns: var(--names) repeat(var(--columns), minmax(0, 1fr));
   align-items: center;
   min-height: 48px;
   background: #fff;
@@ -274,20 +298,17 @@ footer {
   background: #f5f1f3;
 }
 .name {
-  position: sticky;
-  right: 0;
-  z-index: 1;
+  min-width: 0;
   background: inherit;
   border: 0;
   border-radius: 0;
-  width: var(--names);
+  width: 100%;
   padding: 6px;
   align-self: stretch;
   text-align: right;
   justify-content: flex-start;
   font-size: 0.94rem;
   overflow-wrap: anywhere;
-  user-select: text;
 }
 .name small {
   font-weight: 400;
@@ -314,12 +335,37 @@ footer {
   align-items: center;
   padding: 8px;
 }
-.pad {
-  width: var(--pad);
+.day-nav {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+}
+.day-nav button {
+  color: white;
+  background: transparent;
+  border-color: #80848c;
+  padding: 0;
+  line-height: 1;
+}
+.day-nav button:active {
+  background: var(--wine);
+}
+.day.inactive,
+.cell.inactive {
+  background: transparent;
+  border: 1px dashed #9996;
+  opacity: 0.6;
+}
+.cell {
+  height: 2.75rem;
+  min-height: 44px;
+  line-height: 1;
 }
 .day,
 .cell {
-  width: calc(var(--step) - 3px);
+  width: auto;
+  min-width: 0;
+  justify-self: stretch;
   margin-inline: 1.5px;
   border: 1px solid var(--edge);
   border-radius: 10px;
@@ -328,7 +374,6 @@ footer {
   padding: 0;
 }
 .day {
-  scroll-snap-align: none center;
   font-size: 0.75rem;
   align-self: stretch;
   display: flex;
@@ -342,7 +387,17 @@ footer {
 .day > * {
   max-width: 100%;
 }
+.day small,
+.day span {
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+.day span {
+  min-height: 2.8em;
+}
 .day small {
+  min-height: 4.2em;
   font-size: 0.72rem;
   color: inherit;
 }
@@ -356,7 +411,7 @@ footer {
   user-select: none;
   -webkit-user-select: none;
   font-size: 1.25rem;
-  touch-action: manipulation;
+  touch-action: pan-y;
 }
 .today {
   --bg: #dff4e5;
@@ -472,4 +527,41 @@ label[hidden] {
 #notice button {
   margin-inline: 4px;
   font-size: 0.85rem;
+}
+
+.row[hidden],
+.roster-search button[hidden] {
+  display: none;
+}
+.roster-search {
+  display: flex;
+  gap: 6px;
+  padding: 4px 8px;
+  background: #faf8f5;
+  border-top: 1px solid #ede5e7;
+}
+.roster-search input {
+  flex: 1;
+  min-width: 0;
+  font-size: max(16px, 1rem);
+  text-align: start;
+}
+.roster-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.roster-search button {
+  font-size: 1.3rem;
+  color: var(--wine);
+}
+.no-match {
+  padding: 20px;
+}
+.head strong {
+  justify-content: center;
+}
+.day-nav {
+  direction: rtl;
+}
+.roster-search input:focus {
+  outline-offset: -3px;
 }

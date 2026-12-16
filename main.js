@@ -288,5 +288,16 @@ async function offline() {
     await worker.ready;
     verify();
 }
+// Some iOS web views still dispatch native pinch gestures with a fixed viewport.
+document.addEventListener('gesturestart', (event) => event.preventDefault(), {
+    passive: false,
+});
+document.addEventListener('touchmove', (event) => {
+    if (event.touches.length > 1 && event.cancelable)
+        event.preventDefault();
+}, { passive: false });
+document.addEventListener('selectstart', (event) => event.preventDefault());
+document.addEventListener('contextmenu', (event) => event.preventDefault());
+document.addEventListener('dragstart', (event) => event.preventDefault());
 void boot();
 offline().catch(() => (status.textContent = 'تعذر التجهيز دون إنترنت'));
