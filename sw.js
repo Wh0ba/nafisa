@@ -1,6 +1,6 @@
 const prefix = 'nafisa:' + self.registration.scope + ':'
-const nameOfCache = prefix + 'a15d69f9201ac14104701bb00a09ee9dbedc3770f42d6c9c4584d5f3ec5b1605'
-const paths = ["index.html","style.css","app.webmanifest","NAFISA_ROSTER_TEMPLATE.csv","NAFISA_DB_SEED_TEMPLATE.json","180.png","192.png","512.png","main.js","ui.js","db.js","domain.js","files.js","register.js","import.js","backup.js","sqlite.js"].map((p) => new URL(p, self.registration.scope).href)
+const nameOfCache = prefix + '6c71da3fcc58ba0ffa0a82cc7aae1db8cc068f4e4f295263bcdc427b67b09966'
+const paths = ["index.html","style.css","app.webmanifest","NAFISA_ROSTER_TEMPLATE.csv","NAFISA_DB_SEED_TEMPLATE.json","180.png","192.png","512.png","main.js","ui.js","db.js","domain.js","files.js","register.js","import.js","backup.js","sqlite.js","delta.js"].map((p) => new URL(p, self.registration.scope).href)
 self.addEventListener('install', (event) =>
   event.waitUntil(
     (async () => {

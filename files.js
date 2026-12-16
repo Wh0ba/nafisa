@@ -1,7 +1,8 @@
 import { check, iraq, sections } from './domain.js';
-import { snapshot, replace, configure, info } from './db.js';
+import { snapshot, replace, configure, info, previewEdits, applyEdits, pendingEdits, acknowledge, } from './db.js';
 import { csv, fields, aliases, plan, seed } from './import.js';
-import { pack, unpack, limit, encode } from './backup.js';
+import { encodeEdits, decodeEdits, chatLimit } from './delta.js';
+import { pack, unpack, limit } from './backup.js';
 import { database, dbLimit, readDatabase, rosterRows } from './sqlite.js';
 import { el, button, input, field } from './ui.js';
 function download(file) {
@@ -100,6 +101,26 @@ export function openFiles(ctx) {
         const invalid = 'النص غير مكتمل أو تالف. اختاري ملف النسخة النصية الكامل.';
         check(value.length <= textLimit, invalid);
         const text = value.replace(/\s/g, '');
+        if (text.startsWith('H4sI')) {
+            const plan = await previewEdits(await decodeEdits(text));
+            const summary = el('p', 'تعديلات جديدة ' +
+                plan.updates.length +
+                ' · مكررة أو أقدم ' +
+                plan.skipped +
+                ' · تعارضات متزامنة ' +
+                plan.conflicts);
+            const actions = [];
+            if (plan.updates.length)
+                actions.push(task('تطبيق التغييرات', async () => {
+                    if (plan.unsent &&
+                        !confirm('ستُستبدل بعض التعديلات المحلية غير المرسلة بتعديلات أحدث. متابعة؟'))
+                        return;
+                    await applyEdits(plan);
+                    await changed();
+                }));
+            show('معاينة التغييرات', summary, el('pre', plan.details.join('\n') || 'لا توجد تغييرات جديدة لتطبيقها'), message, ...actions);
+            return;
+        }
         check(text.startsWith('U1FMaXRlIGZvcm1hdCAz') &&
             text.length % 4 === 0 &&
             text.length <= 4 * Math.ceil(dbLimit / 3), invalid);
@@ -232,38 +253,10 @@ async function sendDatabase(ctx) {
         if (!note.isConnected)
             return;
         note.textContent = 'نسخة بدون كلمة مرور';
-        if (ctx.mode === 'save') {
-            target.append(link);
-            link.click();
-            if (target === status)
-                target.append(confirmSaved);
-            return;
-        }
-        async function share() {
-            let supported = false;
-            try {
-                supported = navigator.canShare?.({ files: [file] }) ?? false;
-                if (!supported)
-                    throw Error();
-                await navigator.share({ files: [file], title: 'نسخة سجل الغيابات' });
-                note.textContent = 'تم فتح المشاركة';
-                if (note.isConnected)
-                    target.append(confirmSaved);
-            }
-            catch (e) {
-                if (e.name === 'AbortError') {
-                    note.remove();
-                    return;
-                }
-                note.textContent = 'احفظي النسخة في الملفات ثم شاركيها عبر واتساب';
-                const retry = button('إرسال نسخة', () => {
-                    dialog.close();
-                    void share();
-                });
-                ctx.show('نسخة السجل', el('p', 'نسخة بدون كلمة مرور'), link, ...(supported ? [retry] : []), confirmSaved);
-            }
-        }
-        await share();
+        target.append(link);
+        link.click();
+        if (target === status)
+            target.append(confirmSaved);
     }
     catch {
         note.textContent = 'تعذر تجهيز النسخة. أعيدي المحاولة';
@@ -273,28 +266,67 @@ async function sendDatabase(ctx) {
     }
 }
 const textLimit = Math.ceil(dbLimit / 3) * 4 + 1024 * 1024;
-export async function base64Snapshot() {
-    return encode(database(await pack(await snapshot(), '')).buffer);
+export async function prepareChanges(scope) {
+    const edits = await pendingEdits(scope);
+    const text = await encodeEdits(edits);
+    return { edits, text, large: text.length > chatLimit, scope };
 }
-export function offerText(content, copied, show) {
-    const link = download(new File([content], 'nafisa_' + iraq() + '.base64.txt', {
+export function offerChanges(batch, copied, show, confirmed) {
+    const { text, large, edits, scope } = batch;
+    const file = new File([text], 'nafisa_changes_' + iraq() + '.txt', {
         type: 'text/plain',
-    }));
-    link.textContent = 'حفظ نسخة Base64 كملف نصي';
+    });
+    const link = download(file);
+    link.textContent = 'حفظ ملف التغييرات';
     const whatsapp = el('a', 'فتح واتساب');
     whatsapp.href = 'whatsapp://send';
-    const success = 'نُسخت النسخة. الصقيها في واتساب.';
-    const result = el('p', copied ? success : 'تعذر النسخ التلقائي. أعيدي النسخ أو احفظي الملف النصي.');
+    const success = 'نُسخت التغييرات. الصقيها في واتساب.';
+    const result = el('p', large
+        ? 'النص طويل. شاركي الملف كاملاً لتجنب اقتطاعه.'
+        : copied
+            ? success
+            : 'انسخي النص أو شاركي الملف.');
     const retry = button('نسخ النص', async () => {
         try {
-            await navigator.clipboard.writeText(content);
+            await navigator.clipboard.writeText(text);
             result.textContent = success;
         }
         catch {
             result.textContent = 'تعذر النسخ. احفظي الملف النصي وشاركيه من الملفات.';
         }
     });
-    show('تصدير Base64', result, whatsapp, retry, link, el('small', 'إذا كان النص طويلاً أرسلي الملف النصي كاملاً. النسخة غير مشفّرة.'));
-    if (copied)
+    async function share() {
+        try {
+            const payload = large ? { files: [file] } : { text };
+            if (!navigator.share ||
+                (navigator.canShare && !navigator.canShare(payload)))
+                throw Error();
+            await navigator.share(payload);
+            result.textContent = 'تحققي من الإرسال قبل التأكيد.';
+        }
+        catch (e) {
+            if (e.name !== 'AbortError')
+                result.textContent = large
+                    ? 'احفظي الملف ثم شاركيه من الملفات.'
+                    : 'انسخي النص للصق في واتساب أو احفظي الملف.';
+        }
+    }
+    const ack = button('تأكيد الإرسال', async () => {
+        ack.disabled = true;
+        try {
+            await acknowledge(edits);
+            confirmed();
+        }
+        catch {
+            ack.disabled = false;
+            result.textContent = 'تعذر التأكيد، حاولي مرة أخرى';
+        }
+    });
+    const title = scope ? 'تغييرات الشعبة ' + scope.section : 'تصدير التغييرات';
+    const shareButton = button(large ? 'مشاركة الملف' : 'مشاركة النص', share);
+    show(title, el('small', edits.length + ' تعديل · ' + text.length + ' حرف Base64'), result, ...(large ? [shareButton, link] : [retry, whatsapp, shareButton, link]), el('small', 'التغييرات غير مشفّرة. أكّدي فقط بعد إرسالها. الإغلاق يبقيها للإرسال لاحقاً.'), ack);
+    if (large || scope)
+        void share();
+    else if (copied)
         whatsapp.click();
 }

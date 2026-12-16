@@ -20,7 +20,8 @@ function unique(set, ...values) {
     set.add(key);
 }
 export function validate(d) {
-    shape(d, 'settings years sections students enrollments attendance');
+    shape(d, 'settings years sections students enrollments attendance' +
+        ('changes' in d ? ' changes' : ''));
     const a = d.settings;
     shape(a, 'year label reset arabic revision saved confirmed stamp token');
     check(str(a.label) &&
@@ -85,6 +86,35 @@ export function validate(d) {
             (x.mark === 'G' || x.mark === 'M'));
         unique(marks, x.year, x.id, x.date);
     }
+    if (d.changes) {
+        const seen = new Set();
+        const records = new Map(d.attendance.map((r) => [JSON.stringify([r.year, r.id, r.date]), r]));
+        for (const c of d.changes) {
+            shape(c, 'year id date section mark updated revision pending');
+            const y = years.get(c.year);
+            const r = records.get(JSON.stringify([c.year, c.id, c.date]));
+            check(y &&
+                members.has(JSON.stringify([c.year, c.id])) &&
+                sections.includes(c.section) &&
+                openDay(c.date) &&
+                c.date >= y.startsOn &&
+                c.date <= y.endsOn &&
+                instant(c.updated) &&
+                num(c.revision) &&
+                c.revision <= a.revision &&
+                (c.pending === 0 || c.pending === 1));
+            if (c.mark === null)
+                check(!r);
+            else
+                check(c.pending === 1 &&
+                    r &&
+                    r.mark === c.mark &&
+                    r.section === c.section &&
+                    r.updated === c.updated &&
+                    r.revision === c.revision);
+            unique(seen, c.year, c.id, c.date);
+        }
+    }
 }
 const bytes = (s) => new TextEncoder().encode(s);
 export function encode(b) {
@@ -114,6 +144,7 @@ const counts = (d) => ({
     students: d.students.length,
     enrollments: d.enrollments.length,
     attendance: d.attendance.length,
+    ...(d.changes ? { changes: d.changes.length } : {}),
 });
 const meta = {
     format: 'nafisa-encrypted',

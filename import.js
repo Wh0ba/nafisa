@@ -101,7 +101,7 @@ export function seed(data, f) {
     const active = new Map(data.enrollments
         .filter((x) => x.year === year && x.active)
         .map((x) => [x.id, x.section]));
-    const taken = new Set(data.attendance
+    const taken = new Set([...data.attendance, ...(data.changes ?? [])]
         .filter((x) => x.year === year)
         .map((x) => JSON.stringify([x.id, x.date])));
     for (const [i, r] of f.attendance.entries()) {

@@ -18,8 +18,12 @@ function show(name, ...items) {
 dialog.onclose = () => dialog.replaceChildren();
 function dirty() {
     const send = document.querySelector('#send');
-    if (send)
-        send.classList.toggle('dirty', app.revision !== app.saved);
+    if (send) {
+        const section = decodeURIComponent(location.hash.slice(1));
+        void db
+            .hasPending({ year: app.year, section })
+            .then((found) => send.classList.toggle('dirty', found));
+    }
 }
 async function refresh() {
     main.inert = true;
@@ -45,7 +49,7 @@ async function refresh() {
     main.className = '';
     if (year && sections.includes(section)) {
         main.className = 'register';
-        await register(main, year, section, app, (id, d, from, to) => save(section, id, d, from, to), () => files('share'), () => pending, token.signal);
+        await register(main, year, section, app, (id, d, from, to) => save(section, id, d, from, to), () => exportText(section), () => pending, token.signal);
         dirty();
     }
     else
@@ -63,7 +67,7 @@ function save(section, id, date, from, to) {
             return;
         try {
             app = await db.mark(app.token, id, date, section, from, to);
-            dirty();
+            document.querySelector('#send')?.classList.add('dirty');
             channel?.postMessage(app.token);
         }
         catch {
@@ -146,7 +150,7 @@ function home(empty) {
     const actions = el('div', '', 'actions');
     for (const mode of ['import', 'save', 'whatsapp']) {
         const b = mode === 'whatsapp'
-            ? button('تصدير', exportText)
+            ? button('تصدير', () => exportText())
             : button(mode === 'import' ? 'استيراد' : 'حفظ', () => files(mode));
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         svg.setAttribute('aria-hidden', 'true');
@@ -160,7 +164,7 @@ function home(empty) {
         b.prepend(svg);
         actions.append(b);
     }
-    main.append(actions, el('small', 'تصدير ينسخ السجل كاملاً كنص Base64 غير مشفّر للصق في واتساب.'), el('small', app.saved !== app.revision
+    main.append(actions, el('small', 'تصدير للتغييرات فقط · حفظ لنسخة كاملة'), el('small', app.saved !== app.revision
         ? 'توجد تغييرات لم تُنسخ · احتفظي بنسخة اليوم'
         : 'احتفظي بنسخة آمنة يومياً'));
     if (app.confirmed)
@@ -170,7 +174,7 @@ function home(empty) {
             })));
 }
 let exporting = false;
-async function exportText() {
+async function exportText(section) {
     if (exporting)
         return;
     exporting = true;
@@ -178,31 +182,46 @@ async function exportText() {
     try {
         // Start the clipboard write inside the tap. Safari can resolve its Blob later.
         const module = import('./files.js');
-        const text = Promise.all([pending, module]).then(([, m]) => m.base64Snapshot());
-        const copied = (async () => {
-            try {
-                if (typeof ClipboardItem !== 'undefined' &&
-                    navigator.clipboard?.write) {
-                    const blob = text.then((value) => new Blob([value], { type: 'text/plain' }));
-                    blob.catch(() => { });
-                    await navigator.clipboard.write([
-                        new ClipboardItem({ 'text/plain': blob }),
-                    ]);
+        const batch = Promise.all([pending, module]).then(([, m]) => m.prepareChanges(section ? { year: app.year, section } : undefined));
+        const copied = section
+            ? false
+            : (async () => {
+                // Abort the deferred clipboard operation when the file path is selected.
+                const text = batch.then((b) => {
+                    if (b.large)
+                        throw new DOMException('File export', 'AbortError');
+                    return b.text;
+                });
+                text.catch(() => { });
+                try {
+                    if (typeof ClipboardItem !== 'undefined' &&
+                        navigator.clipboard?.write) {
+                        const blob = text.then((value) => new Blob([value], { type: 'text/plain' }));
+                        blob.catch(() => { });
+                        await navigator.clipboard.write([
+                            new ClipboardItem({ 'text/plain': blob }),
+                        ]);
+                    }
+                    else
+                        await navigator.clipboard.writeText(await text);
+                    return true;
                 }
-                else
-                    await navigator.clipboard.writeText(await text);
-                return true;
-            }
-            catch {
-                return false;
-            }
-        })();
-        const [mod, content, ok] = await Promise.all([module, text, copied]);
+                catch {
+                    return false;
+                }
+            })();
+        const [mod, content, ok] = await Promise.all([module, batch, copied]);
         notice.textContent = '';
-        mod.offerText(content, ok, show);
+        mod.offerChanges(content, ok, show, () => {
+            dialog.close();
+            dirty();
+            notice.textContent = 'تم تأكيد الإرسال';
+        });
     }
-    catch {
-        error('تعذر تصدير السجل. تحققي من المساحة وحاولي مرة أخرى');
+    catch (e) {
+        error(e instanceof Error && /[ء-ي]/.test(e.message)
+            ? e.message
+            : 'تعذر تصدير السجل. تحققي من المساحة وحاولي مرة أخرى');
     }
     finally {
         exporting = false;
