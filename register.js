@@ -1,16 +1,15 @@
-import { days, grades, nearest, next, openDay, today, utc, } from './domain.js';
+import { days, grades, sections, nearest, next, openDay, today, utc, } from './domain.js';
 import { roster, windowMarks } from './db.js';
 import { el, button } from './ui.js';
-export async function register(root, y, section, a, save, share, idle, signal) {
+export async function register(root, y, section, a, save, idle, signal, place) {
     const now = today(), dates = days(y), home = nearest(dates, now);
     const locale = 'ar-IQ-u-ca-gregory-nu-' + (a.arabic ? 'arab' : 'latn');
     const format = (options) => new Intl.DateTimeFormat(locale, { timeZone: 'UTC', ...options });
     const full = format({ dateStyle: 'full' }), month = format({ month: 'long', year: 'numeric' }), weekday = format({ weekday: 'long' }), number = format({ day: 'numeric' });
-    const bar = el('header', '', 'bar'), back = el('a', '→'), send = button('إرسال نسخة', share);
+    const bar = el('header', '', 'bar'), back = el('a', '→');
     back.href = '#';
     back.ariaLabel = 'الرئيسية';
-    send.id = 'send';
-    bar.append(back, el('h2', grades[+section[0] - 1] + ' — شعبة ' + section[1]), send);
+    bar.append(back, el('h2', grades[+section[0] - 1] + ' — شعبة ' + section[1]));
     const date = el('input'), months = el('select'), controls = el('div', '', 'controls');
     date.type = 'date';
     date.min = y.startsOn;
@@ -28,6 +27,15 @@ export async function register(root, y, section, a, save, share, idle, signal) {
     head.append(corner);
     area.append(head);
     root.append(bar, el('div', full.format(utc(now)) + (openDay(now) ? '' : ' · اليوم عطلة أسبوعية')), controls, el('small', 'غ غياب · م ' + a.label + ' · فارغ غير مسجل'), area);
+    const nav = el('nav', '', 'class-switch');
+    for (const code of sections) {
+        const link = el('a', code[0] + ' ' + code[1]);
+        link.href = '#' + code;
+        if (code === section)
+            link.setAttribute('aria-current', 'page');
+        nav.append(link);
+    }
+    root.insertBefore(nav, bar.nextSibling);
     const students = await roster(y.label, section);
     if (signal.aborted)
         return;
@@ -208,10 +216,10 @@ export async function register(root, y, section, a, save, share, idle, signal) {
         const ticket = ++generation;
         requested = Math.max(0, Math.min(dates.length - 1, i));
         const target = requested;
-        // Cache two days on each side even while showing just one column.
-        if (Math.max(0, target - 2) < first ||
-            Math.min(dates.length - 1, target + 2) > last) {
-            const start = Math.max(0, target - 6), end = Math.min(dates.length - 1, target + 6);
+        const radius = Math.max(2, Math.floor(count / 2));
+        if (Math.max(0, target - radius) < first ||
+            Math.min(dates.length - 1, target + radius) > last) {
+            const start = Math.max(0, target - radius - 4), end = Math.min(dates.length - 1, target + radius + 4);
             area.setAttribute('aria-busy', 'true');
             try {
                 await idle();
@@ -259,8 +267,14 @@ export async function register(root, y, section, a, save, share, idle, signal) {
             return;
         const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
         const min = Math.max(44, Math.ceil(2.75 * rem));
-        const visible = w >= 5 * (min + 3) + 120 ? 5 : w >= 3 * (min + 3) + 120 ? 3 : 1;
-        area.style.setProperty('--names', Math.min(w - visible * (min + 3), Math.max(120, Math.min(230, w * 0.41))) + 'px');
+        const visible = w >= 900 && w >= 300 + 7 * (min + 3)
+            ? Math.min(21, 2 * Math.floor(((w - 300) / (min + 8) - 1) / 2) + 1)
+            : w >= 5 * (min + 3) + 120
+                ? 5
+                : w >= 3 * (min + 3) + 120
+                    ? 3
+                    : 1;
+        area.style.setProperty('--names', Math.min(w - visible * (min + 3), Math.max(120, Math.min(w >= 900 ? 300 : 230, w * 0.41))) + 'px');
         if (visible === count)
             return;
         count = visible;
@@ -284,7 +298,7 @@ export async function register(root, y, section, a, save, share, idle, signal) {
             }
         }
         if (last >= 0)
-            renderSlots();
+            void jump(requested);
     }
     const observer = new ResizeObserver(size);
     observer.observe(area);
@@ -351,7 +365,8 @@ export async function register(root, y, section, a, save, share, idle, signal) {
         }
     }, { passive: true });
     area.addEventListener('wheel', (e) => {
-        if (e.ctrlKey)
+        if (e.ctrlKey ||
+            (area.clientWidth >= 900 && Math.abs(e.deltaX) <= Math.abs(e.deltaY)))
             return;
         onName = nameTarget(e);
         if (!onName || Math.abs(e.deltaX) > Math.abs(e.deltaY))
@@ -393,5 +408,11 @@ export async function register(root, y, section, a, save, share, idle, signal) {
         save(s.id, d, from, to);
     };
     size();
-    await jump(home);
+    if (place?.search) {
+        search.value = place.search;
+        filterRows();
+    }
+    await jump(place?.date ? nearest(dates, place.date) : home);
+    if (place?.top)
+        area.scrollTop = place.top;
 }

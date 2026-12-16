@@ -236,11 +236,12 @@ footer {
   padding: 4px;
 }
 .bar {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
   background: var(--ink);
   color: white;
 }
-.bar a,
-.bar button {
+.bar a {
   background: none;
   border-color: #888;
   font-size: 0.9rem;
@@ -248,10 +249,6 @@ footer {
 }
 .bar h2 {
   font-size: 1rem;
-}
-#send.dirty {
-  background: var(--rose);
-  color: var(--ink);
 }
 .controls {
   justify-content: center;
@@ -607,4 +604,54 @@ button.name {
 }
 .head {
   touch-action: none;
+}
+
+footer {
+  align-items: center;
+}
+.sync {
+  font-size: 0.9rem;
+  color: var(--wine);
+  font-weight: bold;
+}
+.class-switch {
+  display: none;
+}
+@media (min-width: 900px) {
+  .class-switch {
+    display: flex;
+    gap: 6px;
+    justify-content: center;
+  }
+  .class-switch a {
+    display: grid;
+    place-items: center;
+    width: 6%;
+    font-weight: bold;
+  }
+  .class-switch [aria-current] {
+    background: var(--wine);
+    color: white;
+  }
+  .register .controls {
+    justify-content: center;
+    gap: 18px;
+  }
+  .register .name {
+    font-size: 1.05rem;
+  }
+}
+@media (min-width: 1100px) {
+  .home {
+    width: min(100%, 1280px);
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+  .home > * {
+    grid-column: 1/-1;
+  }
+  .home .band {
+    grid-column: auto;
+    min-height: 200px;
+  }
 }

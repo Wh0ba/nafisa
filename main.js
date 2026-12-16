@@ -1,3 +1,4 @@
+import { setupSync } from './sync.js';
 import { grades, sections, school, title, today, schoolYear, check, } from './domain.js';
 import * as db from './db.js';
 import { el, input, button, field } from './ui.js';
@@ -16,16 +17,14 @@ function show(name, ...items) {
         dialog.showModal();
 }
 dialog.onclose = () => dialog.replaceChildren();
-function dirty() {
-    const send = document.querySelector('#send');
-    if (send) {
-        const section = decodeURIComponent(location.hash.slice(1));
-        void db
-            .hasPending({ year: app.year, section })
-            .then((found) => send.classList.toggle('dirty', found));
-    }
-}
-async function refresh() {
+async function refresh(keepPlace = false) {
+    const place = keepPlace
+        ? {
+            date: main.querySelector('input[type=date]')?.value,
+            search: main.querySelector('input[type=search]')?.value,
+            top: main.querySelector('.grid')?.scrollTop,
+        }
+        : undefined;
     main.inert = true;
     const token = (route = new AbortController());
     await pending;
@@ -49,8 +48,7 @@ async function refresh() {
     main.className = '';
     if (year && sections.includes(section)) {
         main.className = 'register';
-        await register(main, year, section, app, (id, d, from, to) => save(section, id, d, from, to), () => exportText(section), () => pending, token.signal);
-        dirty();
+        await register(main, year, section, app, (id, d, from, to) => save(section, id, d, from, to), () => pending, token.signal, place);
     }
     else
         home(state.empty);
@@ -67,7 +65,6 @@ function save(section, id, date, from, to) {
             return;
         try {
             app = await db.mark(app.token, id, date, section, from, to);
-            document.querySelector('#send')?.classList.add('dirty');
             channel?.postMessage(app.token);
         }
         catch {
@@ -148,23 +145,20 @@ function home(empty) {
             : 'حددي العام أولاً أو استعيدي نسخة من استيراد'));
     }
     const actions = el('div', '', 'actions');
-    for (const mode of ['import', 'save', 'whatsapp']) {
-        const b = mode === 'whatsapp'
-            ? button('تصدير', () => exportText())
-            : button(mode === 'import' ? 'استيراد' : 'حفظ', () => files(mode));
+    for (const mode of ['import', 'save']) {
+        const b = button(mode === 'import' ? 'استيراد' : 'حفظ', () => files(mode));
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         svg.setAttribute('aria-hidden', 'true');
         svg.setAttribute('viewBox', '0 0 18 18');
         const path = document.createElementNS(svg.namespaceURI, 'path');
         path.setAttribute('d', mode === 'save'
             ? 'M2 2h11l3 3v11H2z M5 2v5h7V2 M5 16v-6h8v6'
-            : 'M2 11v5h14v-5 ' +
-                (mode === 'import' ? 'M9 1v11M5 8l4 4 4-4' : 'M9 13V2M5 6l4-4 4 4'));
+            : 'M2 11v5h14v-5 M9 1v11M5 8l4 4 4-4');
         svg.append(path);
         b.prepend(svg);
         actions.append(b);
     }
-    main.append(actions, el('small', 'تصدير للتغييرات فقط · حفظ لنسخة كاملة'), el('small', app.saved !== app.revision
+    main.append(actions, el('small', app.saved !== app.revision
         ? 'توجد تغييرات لم تُنسخ · احتفظي بنسخة اليوم'
         : 'احتفظي بنسخة آمنة يومياً'));
     if (app.confirmed)
@@ -172,60 +166,6 @@ function home(empty) {
             new Date(app.confirmed).toLocaleString('ar-IQ', {
                 timeZone: 'Asia/Baghdad',
             })));
-}
-let exporting = false;
-async function exportText(section) {
-    if (exporting)
-        return;
-    exporting = true;
-    notice.textContent = 'جارٍ تجهيز النسخة…';
-    try {
-        // Start the clipboard write inside the tap. Safari can resolve its Blob later.
-        const module = import('./files.js');
-        const batch = Promise.all([pending, module]).then(([, m]) => m.prepareChanges(section ? { year: app.year, section } : undefined));
-        const copied = section
-            ? false
-            : (async () => {
-                // Abort the deferred clipboard operation when the file path is selected.
-                const text = batch.then((b) => {
-                    if (b.large)
-                        throw new DOMException('File export', 'AbortError');
-                    return b.text;
-                });
-                text.catch(() => { });
-                try {
-                    if (typeof ClipboardItem !== 'undefined' &&
-                        navigator.clipboard?.write) {
-                        const blob = text.then((value) => new Blob([value], { type: 'text/plain' }));
-                        blob.catch(() => { });
-                        await navigator.clipboard.write([
-                            new ClipboardItem({ 'text/plain': blob }),
-                        ]);
-                    }
-                    else
-                        await navigator.clipboard.writeText(await text);
-                    return true;
-                }
-                catch {
-                    return false;
-                }
-            })();
-        const [mod, content, ok] = await Promise.all([module, batch, copied]);
-        notice.textContent = '';
-        mod.offerChanges(content, ok, show, () => {
-            dialog.close();
-            dirty();
-            notice.textContent = 'تم تأكيد الإرسال';
-        });
-    }
-    catch (e) {
-        error(e instanceof Error && /[ء-ي]/.test(e.message)
-            ? e.message
-            : 'تعذر تصدير السجل. تحققي من المساحة وحاولي مرة أخرى');
-    }
-    finally {
-        exporting = false;
-    }
 }
 async function files(mode) {
     await pending;
@@ -285,6 +225,11 @@ async function boot() {
     try {
         await db.start();
         await render();
+        setupSync(show, async () => {
+            channel?.postMessage('refresh');
+            route.abort();
+            await refresh(true);
+        }, () => pending);
     }
     catch {
         error('تعذر فتح السجل. تحققي من التخزين ثم أعيدي الفتح لاستعادة نسخة');

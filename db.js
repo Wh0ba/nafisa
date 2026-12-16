@@ -17,7 +17,7 @@ function request(r) {
     });
 }
 export async function start() {
-    const r = indexedDB.open('nafisa', 4);
+    const r = indexedDB.open('nafisa', 5);
     r.onupgradeneeded = (e) => {
         const b = r.result;
         if (e.oldVersion < 1) {
@@ -30,18 +30,22 @@ export async function start() {
             t.objectStore('attendance').createIndex('date', ['year', 'date']);
         }
         const a = r.transaction.objectStore('attendance');
-        if (e.oldVersion < 4) {
-            const changes = b.createObjectStore('changes', { keyPath: keys.changes });
-            changes.createIndex('pending', ['pending', 'year', 'id']);
-            // A legacy installation has no delivery history. Its current marks
-            // are pending until the operator confirms the first incremental export.
-            const cursor = a.openCursor();
+        // Retain clear timestamps for replay protection when importing legacy messages.
+        if (e.oldVersion < 4)
+            b.createObjectStore('changes', { keyPath: keys.changes });
+        else if (e.oldVersion === 4) {
+            const changes = r.transaction.objectStore('changes');
+            changes.deleteIndex('pending');
+            const cursor = changes.openCursor();
             cursor.onsuccess = () => {
                 const item = cursor.result;
-                if (item) {
-                    changes.add({ ...item.value, pending: 1 });
-                    item.continue();
-                }
+                if (!item)
+                    return;
+                if (item.value.mark === null)
+                    item.update({ ...item.value, pending: 0 });
+                else
+                    item.delete(); // The actual mark lives in attendance.
+                item.continue();
             };
         }
         if (e.oldVersion < 2) {
@@ -125,9 +129,9 @@ export const replace = (data, token, restore = false) => commit(token, async (s,
             if (n === 'changes') {
                 if (restore) {
                     s(n).clear();
-                    for (const edit of data.changes ??
-                        data.attendance.map((x) => ({ ...x, pending: 1 })))
-                        s(n).add(edit);
+                    for (const edit of data.changes ?? [])
+                        if (edit.mark === null)
+                            s(n).add({ ...edit, pending: 0 });
                 }
             }
             else if (restore) {
@@ -140,7 +144,6 @@ export const replace = (data, token, restore = false) => commit(token, async (s,
                 for (const x of data.attendance)
                     if (x.revision === current.revision + 1) {
                         s(n).add(x);
-                        s('changes').put({ ...x, pending: 1 });
                     }
             }
             else
@@ -175,11 +178,15 @@ export function mark(token, id, date, section, from, to) {
             updated,
             revision: a.revision + 1,
         };
-        if (!to)
+        if (!to) {
             store.delete(key);
-        else
+            s('changes').put({ ...edit, pending: 0 });
+        }
+        else {
             store.put(edit);
-        s('changes').put({ ...edit, pending: 1 });
+            if (!old)
+                s('changes').delete(key);
+        }
         return a;
     });
 }
@@ -207,51 +214,6 @@ export function selectCurrentYear(date = today()) {
     });
 }
 const keyOf = (e) => [e.year, e.id, e.date];
-function pendingScope(s, scope) {
-    return request(s('enrollments').index('class').getAll([scope.year, scope.section]));
-}
-export function hasPending(scope) {
-    return run(false, async (s) => {
-        const index = s('changes').index('pending');
-        const members = await pendingScope(s, scope);
-        const keys = await Promise.all(members
-            .filter((r) => r.active)
-            .map((r) => request(index.getKey([1, r.year, r.id]))));
-        return keys.some((k) => k !== undefined);
-    });
-}
-export function pendingEdits(scope) {
-    return run(false, async (s) => {
-        const index = s('changes').index('pending');
-        if (!scope)
-            return request(index.getAll(IDBKeyRange.bound([1], [1, []])));
-        const rows = await pendingScope(s, scope);
-        const lists = await Promise.all(rows
-            .filter((r) => r.active)
-            .map((r) => request(index.getAll([1, r.year, r.id]))));
-        return lists.flat();
-    });
-}
-// Acknowledgement is independent of local backup confirmation. Only the
-// exact versions that were shared may leave the queue.
-export function acknowledge(batch) {
-    return run(true, async (s) => {
-        const store = s('changes');
-        await Promise.all(batch.map(async (edit) => {
-            const key = keyOf(edit);
-            const current = await request(store.get(key));
-            if (!current?.pending ||
-                current.updated !== edit.updated ||
-                current.revision !== edit.revision ||
-                current.mark !== edit.mark)
-                return;
-            if (edit.mark === null)
-                store.put({ ...current, pending: 0 });
-            else
-                store.delete(key);
-        }));
-    });
-}
 export function previewEdits(edits) {
     return run(false, async (s) => {
         const a = await settings(s);
@@ -284,13 +246,13 @@ export function previewEdits(edits) {
             }
             check(edit.mark !== 'G' || edit.date <= today(), 'لا يمكن استيراد غياب مستقبلي');
             const glyph = (m) => m === 'G' ? 'غ' : m === 'M' ? 'م' : 'فارغ';
-            const conflict = change?.pending === 1 && prior?.mark !== edit.mark;
+            const conflict = !!prior && prior.mark !== edit.mark;
             const detail = [
                 member.section,
                 people.get(edit.id),
                 edit.date,
                 glyph(prior?.mark ?? null) + ' ← ' + glyph(edit.mark),
-                conflict ? 'تعديل محلي غير مرسل' : '',
+                conflict ? 'تعديل محلي' : '',
             ].join(' · ');
             return { status: 'apply', edit, detail, conflict };
         }));
@@ -299,7 +261,7 @@ export function previewEdits(edits) {
             token: a.token,
             updates: updates.map((d) => d.edit),
             details: updates.map((d) => d.detail),
-            unsent: updates.some((d) => d.conflict),
+            overwrites: updates.some((d) => d.conflict),
             skipped: decisions.filter((d) => d.status === 'skip').length,
             conflicts: decisions.filter((d) => d.status === 'conflict').length,
         };

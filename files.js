@@ -1,7 +1,7 @@
 import { check, iraq, sections } from './domain.js';
-import { snapshot, replace, configure, info, previewEdits, applyEdits, pendingEdits, acknowledge, } from './db.js';
+import { snapshot, replace, configure, info, previewEdits, applyEdits, } from './db.js';
 import { csv, fields, aliases, plan, seed } from './import.js';
-import { encodeEdits, decodeEdits, chatLimit } from './delta.js';
+import { decodeEdits } from './delta.js';
 import { pack, unpack, limit } from './backup.js';
 import { database, dbLimit, readDatabase, rosterRows } from './sqlite.js';
 import { el, button, input, field } from './ui.js';
@@ -24,7 +24,7 @@ function download(file) {
 export function openFiles(ctx) {
     const { show, app, changed } = ctx;
     if (ctx.mode !== 'import')
-        return sendDatabase(ctx);
+        return saveDatabase(ctx);
     const pass = input('password'), message = el('p');
     message.setAttribute('role', 'status');
     pass.autocomplete = 'new-password';
@@ -112,8 +112,8 @@ export function openFiles(ctx) {
             const actions = [];
             if (plan.updates.length)
                 actions.push(task('تطبيق التغييرات', async () => {
-                    if (plan.unsent &&
-                        !confirm('ستُستبدل بعض التعديلات المحلية غير المرسلة بتعديلات أحدث. متابعة؟'))
+                    if (plan.overwrites &&
+                        !confirm('ستُستبدل بعض التعديلات المحلية بتعديلات أحدث. متابعة؟'))
                         return;
                     await applyEdits(plan);
                     await changed();
@@ -219,7 +219,7 @@ export function openFiles(ctx) {
     show('استيراد', field('اختيار ملف السجل', file), password, read, paste, message);
 }
 let preparing = false;
-async function sendDatabase(ctx) {
+async function saveDatabase(ctx) {
     if (preparing)
         return;
     preparing = true;
@@ -247,7 +247,7 @@ async function sendDatabase(ctx) {
                 await ctx.changed();
             }
             catch {
-                note.textContent = 'تعذر التأكيد، صدّري نسخة حديثة';
+                note.textContent = 'تعذر التأكيد، احفظي نسخة حديثة';
             }
         });
         if (!note.isConnected)
@@ -266,67 +266,3 @@ async function sendDatabase(ctx) {
     }
 }
 const textLimit = Math.ceil(dbLimit / 3) * 4 + 1024 * 1024;
-export async function prepareChanges(scope) {
-    const edits = await pendingEdits(scope);
-    const text = await encodeEdits(edits);
-    return { edits, text, large: text.length > chatLimit, scope };
-}
-export function offerChanges(batch, copied, show, confirmed) {
-    const { text, large, edits, scope } = batch;
-    const file = new File([text], 'nafisa_changes_' + iraq() + '.txt', {
-        type: 'text/plain',
-    });
-    const link = download(file);
-    link.textContent = 'حفظ ملف التغييرات';
-    const whatsapp = el('a', 'فتح واتساب');
-    whatsapp.href = 'whatsapp://send';
-    const success = 'نُسخت التغييرات. الصقيها في واتساب.';
-    const result = el('p', large
-        ? 'النص طويل. شاركي الملف كاملاً لتجنب اقتطاعه.'
-        : copied
-            ? success
-            : 'انسخي النص أو شاركي الملف.');
-    const retry = button('نسخ النص', async () => {
-        try {
-            await navigator.clipboard.writeText(text);
-            result.textContent = success;
-        }
-        catch {
-            result.textContent = 'تعذر النسخ. احفظي الملف النصي وشاركيه من الملفات.';
-        }
-    });
-    async function share() {
-        try {
-            const payload = large ? { files: [file] } : { text };
-            if (!navigator.share ||
-                (navigator.canShare && !navigator.canShare(payload)))
-                throw Error();
-            await navigator.share(payload);
-            result.textContent = 'تحققي من الإرسال قبل التأكيد.';
-        }
-        catch (e) {
-            if (e.name !== 'AbortError')
-                result.textContent = large
-                    ? 'احفظي الملف ثم شاركيه من الملفات.'
-                    : 'انسخي النص للصق في واتساب أو احفظي الملف.';
-        }
-    }
-    const ack = button('تأكيد الإرسال', async () => {
-        ack.disabled = true;
-        try {
-            await acknowledge(edits);
-            confirmed();
-        }
-        catch {
-            ack.disabled = false;
-            result.textContent = 'تعذر التأكيد، حاولي مرة أخرى';
-        }
-    });
-    const title = scope ? 'تغييرات الشعبة ' + scope.section : 'تصدير التغييرات';
-    const shareButton = button(large ? 'مشاركة الملف' : 'مشاركة النص', share);
-    show(title, el('small', edits.length + ' تعديل · ' + text.length + ' حرف Base64'), result, ...(large ? [shareButton, link] : [retry, whatsapp, shareButton, link]), el('small', 'التغييرات غير مشفّرة. أكّدي فقط بعد إرسالها. الإغلاق يبقيها للإرسال لاحقاً.'), ack);
-    if (large || scope)
-        void share();
-    else if (copied)
-        whatsapp.click();
-}

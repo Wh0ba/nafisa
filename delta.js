@@ -1,15 +1,12 @@
 import { check, openDay, sections } from './domain.js';
-import { encode, limit } from './backup.js';
-// Conservative app policy for a single chat message, not a WhatsApp API limit.
-export const chatLimit = 4000;
+import { limit } from './backup.js';
+// Read older compressed attendance messages for recovery.
 const invalid = 'نص التغييرات غير مكتمل أو تالف';
-const sizeError = 'التغييرات كبيرة جداً، أرسلي كل شعبة على حدة أو احفظي نسخة كاملة';
-async function transform(bytes, compress) {
+const sizeError = 'حجم الملف أكبر من الحد';
+async function decompress(bytes) {
     const stream = new Blob([bytes])
         .stream()
-        .pipeThrough(compress
-        ? new CompressionStream('gzip')
-        : new DecompressionStream('gzip'));
+        .pipeThrough(new DecompressionStream('gzip'));
     const reader = stream.getReader();
     const chunks = [];
     let size = 0;
@@ -32,27 +29,6 @@ async function transform(bytes, compress) {
     }
     return out;
 }
-export async function encodeEdits(edits) {
-    check(edits.length, 'لا توجد تغييرات جديدة للإرسال');
-    check(edits.length <= 150000, sizeError);
-    check(typeof CompressionStream !== 'undefined', 'الضغط غير مدعوم، حدّثي المتصفح أو احفظي نسخة كاملة');
-    // Use positional tuples and the same student ID for all of her dates.
-    // The gzip footer protects against accidental truncation or corruption.
-    const ids = [...new Set(edits.map((e) => e.id))];
-    const index = new Map(ids.map((id, i) => [id, i]));
-    const rows = edits.map((e) => [
-        e.year,
-        index.get(e.id),
-        e.section,
-        e.date,
-        e.mark,
-        Date.parse(e.updated),
-        e.revision,
-    ]);
-    const bytes = new TextEncoder().encode(JSON.stringify(['nafisa-delta', 1, ids, rows]));
-    check(bytes.length <= limit, sizeError);
-    return encode((await transform(bytes, true)).buffer);
-}
 export async function decodeEdits(text) {
     check(typeof DecompressionStream !== 'undefined', 'يلزم تحديث المتصفح لقراءة التغييرات');
     check(text.length <= Math.ceil(limit / 3) * 4 &&
@@ -64,7 +40,7 @@ export async function decodeEdits(text) {
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < bytes.length; i++)
             bytes[i] = binary.charCodeAt(i);
-        const raw = await transform(bytes, false);
+        const raw = await decompress(bytes);
         data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw));
     }
     catch {

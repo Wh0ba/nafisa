@@ -53,19 +53,6 @@ export function csv(input, delimiter = '') {
     check(rows.length > 1 && rows.every((r) => r.length === rows[0].length), 'تحققي من الحقول وعدد الأعمدة');
     return rows;
 }
-export function report(rows) {
-    return ('\uFEFF' +
-        fields.join(',') +
-        '\r\n' +
-        rows
-            .map((row) => row
-            .map((v) => '"' +
-            (/^[\s]*[=+@\-\t\r]/.test(v) ? "'" : '') +
-            v.replaceAll('"', '""') +
-            '"')
-            .join(','))
-            .join('\r\n'));
-}
 const normalize = (s) => s.trim().replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) & 15));
 export function seed(data, f) {
     shape(f, 'format schemaVersion schoolName registerTitle timeZone schoolYear sections students attendance');
