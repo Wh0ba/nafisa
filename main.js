@@ -144,13 +144,9 @@ function home(empty) {
             : 'حددي العام أولاً أو استعيدي نسخة من استيراد'));
     }
     const actions = el('div', '', 'actions');
-    const whatsapp = el('a', 'تصدير');
-    whatsapp.href =
-        'whatsapp://send?text=' + encodeURIComponent('نسخة سجل الغيابات');
-    whatsapp.ariaLabel = 'تصدير عبر واتساب، أرفقي الملف المحفوظ يدوياً';
     for (const mode of ['import', 'save', 'whatsapp']) {
         const b = mode === 'whatsapp'
-            ? whatsapp
+            ? button('تصدير', exportText)
             : button(mode === 'import' ? 'استيراد' : 'حفظ', () => files(mode));
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         svg.setAttribute('aria-hidden', 'true');
@@ -164,7 +160,7 @@ function home(empty) {
         b.prepend(svg);
         actions.append(b);
     }
-    main.append(actions, el('small', 'للتصدير عبر واتساب، احفظي النسخة ثم أرفقيها من الملفات.'), el('small', app.saved !== app.revision
+    main.append(actions, el('small', 'تصدير ينسخ السجل كاملاً كنص Base64 غير مشفّر للصق في واتساب.'), el('small', app.saved !== app.revision
         ? 'توجد تغييرات لم تُنسخ · احتفظي بنسخة اليوم'
         : 'احتفظي بنسخة آمنة يومياً'));
     if (app.confirmed)
@@ -172,6 +168,45 @@ function home(empty) {
             new Date(app.confirmed).toLocaleString('ar-IQ', {
                 timeZone: 'Asia/Baghdad',
             })));
+}
+let exporting = false;
+async function exportText() {
+    if (exporting)
+        return;
+    exporting = true;
+    notice.textContent = 'جارٍ تجهيز النسخة…';
+    try {
+        // Start the clipboard write inside the tap. Safari can resolve its Blob later.
+        const module = import('./files.js');
+        const text = Promise.all([pending, module]).then(([, m]) => m.base64Snapshot());
+        const copied = (async () => {
+            try {
+                if (typeof ClipboardItem !== 'undefined' &&
+                    navigator.clipboard?.write) {
+                    const blob = text.then((value) => new Blob([value], { type: 'text/plain' }));
+                    blob.catch(() => { });
+                    await navigator.clipboard.write([
+                        new ClipboardItem({ 'text/plain': blob }),
+                    ]);
+                }
+                else
+                    await navigator.clipboard.writeText(await text);
+                return true;
+            }
+            catch {
+                return false;
+            }
+        })();
+        const [mod, content, ok] = await Promise.all([module, text, copied]);
+        notice.textContent = '';
+        mod.offerText(content, ok, show);
+    }
+    catch {
+        error('تعذر تصدير السجل. تحققي من المساحة وحاولي مرة أخرى');
+    }
+    finally {
+        exporting = false;
+    }
 }
 async function files(mode) {
     await pending;

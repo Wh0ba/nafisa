@@ -1,7 +1,7 @@
 import { check, iraq, sections } from './domain.js';
 import { snapshot, replace, configure, info } from './db.js';
 import { csv, fields, aliases, plan, seed } from './import.js';
-import { pack, unpack, limit } from './backup.js';
+import { pack, unpack, limit, encode } from './backup.js';
 import { database, dbLimit, readDatabase, rosterRows } from './sqlite.js';
 import { el, button, input, field } from './ui.js';
 function download(file) {
@@ -58,12 +58,14 @@ export function openFiles(ctx) {
     for (const s of sections)
         select.add(new Option(s, s, false, false));
     const file = input('file');
+    const isText = (name) => /\.(txt|b64|base64)$/i.test(name);
     // Leave the native picker unrestricted. Validate selected files locally.
     const databaseName = /\.(db|sqlite|sqflite|sqlite3)$/i;
     file.onchange = () => {
         fileReset();
         message.textContent = '';
-        if (databaseName.test(file.files?.[0]?.name ?? ''))
+        const name = file.files?.[0]?.name ?? '';
+        if (databaseName.test(name) || isText(name))
             read.click();
     };
     function preview(data, summary, restore = false) {
@@ -82,8 +84,55 @@ export function openFiles(ctx) {
         });
         show('معاينة', view, message, confirmButton, button('تصحيح واختيار ملف آخر', () => openFiles(ctx)), button('حفظ البيانات الحالية أولاً', () => openFiles({ ...ctx, mode: 'save' })));
     }
+    async function restorePreview(raw, secret) {
+        const { data, exportAt } = await unpack(raw, secret);
+        preview(data, [
+            'إصدار 1',
+            exportAt,
+            'الأعوام ' + data.years.length,
+            'الشعب ' + data.sections.length,
+            'الطالبات ' + data.students.length,
+            'التسجيلات ' + data.enrollments.length,
+            'السجلات المؤرخة ' + data.attendance.length,
+        ].join('\n'), true);
+    }
+    async function restoreText(value) {
+        const invalid = 'النص غير مكتمل أو تالف. اختاري ملف النسخة النصية الكامل.';
+        check(value.length <= textLimit, invalid);
+        const text = value.replace(/\s/g, '');
+        check(text.startsWith('U1FMaXRlIGZvcm1hdCAz') &&
+            text.length % 4 === 0 &&
+            text.length <= 4 * Math.ceil(dbLimit / 3), invalid);
+        let raw;
+        try {
+            const binary = atob(text);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < bytes.length; i++)
+                bytes[i] = binary.charCodeAt(i);
+            raw = readDatabase(bytes.buffer);
+        }
+        catch {
+            throw Error(invalid);
+        }
+        await restorePreview(raw, '');
+    }
+    const paste = task('لصق نسخة Base64', async () => {
+        let text;
+        try {
+            text = await navigator.clipboard.readText();
+        }
+        catch {
+            throw Error('تعذر اللصق. اسمحي بقراءة الحافظة أو اختاري ملف النسخة النصية.');
+        }
+        await restoreText(text);
+    });
     const read = task('قراءة الملف', async () => {
         const f = file.files?.[0];
+        if (f && isText(f.name)) {
+            check(f.size <= textLimit, 'ملف النص كبير جداً');
+            await restoreText(await f.text());
+            return;
+        }
         check(f && f.size <= dbLimit, 'اختاري ملفاً حتى 20 ميغابايت');
         const contents = await f.arrayBuffer();
         const isDB = databaseName.test(f.name) ||
@@ -113,16 +162,7 @@ export function openFiles(ctx) {
                 preview(data, seed(data, obj));
             }
             else {
-                const { data, exportAt } = await unpack(raw, secret);
-                preview(data, [
-                    'إصدار 1',
-                    exportAt,
-                    'الأعوام ' + data.years.length,
-                    'الشعب ' + data.sections.length,
-                    'الطالبات ' + data.students.length,
-                    'التسجيلات ' + data.enrollments.length,
-                    'السجلات المؤرخة ' + data.attendance.length,
-                ].join('\n'), true);
+                await restorePreview(raw, secret);
             }
             return;
         }
@@ -155,7 +195,7 @@ export function openFiles(ctx) {
             preview(data, plan(data, values));
         }), button('اختيار ملف آخر', () => openFiles(ctx)));
     });
-    show('استيراد', field('اختيار ملف السجل', file), password, read, message);
+    show('استيراد', field('اختيار ملف السجل', file), password, read, paste, message);
 }
 let preparing = false;
 async function sendDatabase(ctx) {
@@ -231,4 +271,30 @@ async function sendDatabase(ctx) {
     finally {
         preparing = false;
     }
+}
+const textLimit = Math.ceil(dbLimit / 3) * 4 + 1024 * 1024;
+export async function base64Snapshot() {
+    return encode(database(await pack(await snapshot(), '')).buffer);
+}
+export function offerText(content, copied, show) {
+    const link = download(new File([content], 'nafisa_' + iraq() + '.base64.txt', {
+        type: 'text/plain',
+    }));
+    link.textContent = 'حفظ نسخة Base64 كملف نصي';
+    const whatsapp = el('a', 'فتح واتساب');
+    whatsapp.href = 'whatsapp://send';
+    const success = 'نُسخت النسخة. الصقيها في واتساب.';
+    const result = el('p', copied ? success : 'تعذر النسخ التلقائي. أعيدي النسخ أو احفظي الملف النصي.');
+    const retry = button('نسخ النص', async () => {
+        try {
+            await navigator.clipboard.writeText(content);
+            result.textContent = success;
+        }
+        catch {
+            result.textContent = 'تعذر النسخ. احفظي الملف النصي وشاركيه من الملفات.';
+        }
+    });
+    show('تصدير Base64', result, whatsapp, retry, link, el('small', 'إذا كان النص طويلاً أرسلي الملف النصي كاملاً. النسخة غير مشفّرة.'));
+    if (copied)
+        whatsapp.click();
 }

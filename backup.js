@@ -87,7 +87,7 @@ export function validate(d) {
     }
 }
 const bytes = (s) => new TextEncoder().encode(s);
-function encode(b) {
+export function encode(b) {
     const a = new Uint8Array(b);
     let s = '';
     for (let i = 0; i < a.length; i += 8192)
