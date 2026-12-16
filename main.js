@@ -1,4 +1,4 @@
-import { grades, sections, school, title, today, addYear, check, } from './domain.js';
+import { grades, sections, school, title, today, schoolYear, check, } from './domain.js';
 import * as db from './db.js';
 import { el, input, button, field } from './ui.js';
 import { register } from './register.js';
@@ -27,6 +27,8 @@ async function refresh() {
     await pending;
     if (token.signal.aborted)
         return;
+    if (!app || !app.year || schoolYear(day).label !== schoolYear().label)
+        await db.selectCurrentYear();
     const state = await db.info();
     if (route !== token)
         return;
@@ -43,7 +45,7 @@ async function refresh() {
     main.className = '';
     if (year && sections.includes(section)) {
         main.className = 'register';
-        await register(main, year, section, app, (id, d, from, to) => save(section, id, d, from, to), () => files('share', section), () => pending, token.signal);
+        await register(main, year, section, app, (id, d, from, to) => save(section, id, d, from, to), () => files('share'), () => pending, token.signal);
         dirty();
     }
     else
@@ -100,7 +102,22 @@ function home(empty) {
     const gear = button('⚙', settings);
     gear.ariaLabel = 'الإعدادات';
     gear.className = 'gear';
-    main.append(gear, el('strong', school), el('h1', title));
+    const teacher = el('p', '', 'teacher');
+    const flower = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    flower.setAttribute('aria-hidden', 'true');
+    flower.setAttribute('viewBox', '-12 -12 24 24');
+    for (let angle = 0; angle < 360; angle += 72) {
+        const petal = document.createElementNS(flower.namespaceURI, 'path');
+        petal.setAttribute('d', 'M0 0 C-2 -1 -6 -7 -2 -11 L0 -9 L2 -11 C6 -7 2 -1 0 0');
+        petal.setAttribute('transform', 'rotate(' + angle + ')');
+        flower.append(petal);
+    }
+    const center = document.createElementNS(flower.namespaceURI, 'circle');
+    center.setAttribute('r', '2');
+    center.setAttribute('fill', '#9d526c');
+    flower.append(center);
+    teacher.append(flower, el('span', 'الأستاذة طيبه خالد احمد'), flower.cloneNode(true));
+    main.append(gear, el('strong', school), teacher, el('h1', title));
     if (app.year)
         main.append(el('small', app.year));
     grades.forEach((name, i) => {
@@ -148,17 +165,17 @@ function home(empty) {
                 timeZone: 'Asia/Baghdad',
             })));
 }
-async function files(mode, section = '') {
+async function files(mode) {
     await pending;
     const mod = await import('./files.js');
-    mod.openFiles({ mode, section, show, changed, settings, app });
+    mod.openFiles({ mode, show, changed, app });
 }
 function settings() {
     const year = el('select'), label = input('text', app.label), reset = input('checkbox'), digits = input('checkbox');
     reset.checked = app.reset;
     digits.checked = app.arabic;
     years.forEach((y) => year.add(new Option(y.label, y.label, false, y.label === app.year)));
-    const name = input(), start = input('date'), end = input('date'), message = el('p'), storage = el('p');
+    const message = el('p'), storage = el('p');
     const token = app.token;
     const saveSettings = button('حفظ', async () => {
         try {
@@ -174,28 +191,14 @@ function settings() {
                 reset: reset.checked,
                 arabic: digits.checked,
             };
-            if (name.value || start.value || end.value) {
-                const data = await db.snapshot();
-                data.settings = a;
-                check(name.value.trim().length <= 100, 'الاسم طويل');
-                addYear(data, {
-                    label: name.value.trim(),
-                    startsOn: start.value,
-                    endsOn: end.value,
-                });
-                await db.replace(data, token);
-            }
-            else {
-                check(a.year, 'أضيفي عاماً دراسياً');
-                await db.configure(a);
-            }
+            await db.configure(a);
             await changed();
         }
         catch (e) {
             message.textContent = e instanceof Error ? e.message : 'تعذر الحفظ';
         }
     });
-    show('الإعدادات', field('العام النشط', year), field('وصف م', label), field('إعادة التاريخ عند تمرير الأسماء', reset), field('الأرقام ١٢٣', digits), el('h3', 'إضافة عام دراسي مستقل'), field('اسم العام', name), field('البداية', start), field('النهاية', end), message, saveSettings, button('طلب التخزين الدائم', async () => {
+    show('الإعدادات', field('العام النشط', year), field('وصف م', label), field('إعادة التاريخ عند تمرير الأسماء', reset), field('الأرقام ١٢٣', digits), el('small', 'العام الدراسي من 1 تشرين الأول إلى 1 حزيران'), message, saveSettings, button('طلب التخزين الدائم', async () => {
         storage.textContent = !navigator.storage?.persist
             ? 'غير مدعوم'
             : (await navigator.storage.persist())

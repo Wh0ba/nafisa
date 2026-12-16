@@ -1,4 +1,4 @@
-import { check, initial, openDay, today, } from './domain.js';
+import { check, initial, sections, schoolYear, openDay, today, } from './domain.js';
 let db;
 const keys = {
     settings: 'key',
@@ -143,5 +143,28 @@ export function mark(token, id, date, section, from, to) {
                 revision: a.revision + 1,
             });
         return a;
+    });
+}
+// Only switch automatically on launch or at the Baghdad school-year boundary.
+// Existing custom ranges from previous versions retain their original records.
+export function selectCurrentYear(date = today()) {
+    const target = schoolYear(date);
+    return run(true, async (s) => {
+        const a = await settings(s);
+        const years = await request(s('years').getAll());
+        const existing = years.find((y) => y.label === target.label ||
+            (y.startsOn <= target.endsOn && y.endsOn >= target.startsOn));
+        if (existing?.label === a.year)
+            return;
+        if (!existing) {
+            s('years').add(target);
+            for (const code of sections)
+                s('sections').add({ year: target.label, code });
+            if (years.length)
+                a.revision++;
+        }
+        a.year = existing?.label ?? target.label;
+        a.token = crypto.randomUUID();
+        s('settings').put({ ...a, key: 'app' });
     });
 }

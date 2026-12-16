@@ -77,3 +77,12 @@ export function addYear(data, y) {
     data.sections.push(...sections.map((code) => ({ year: y.label, code })));
     data.settings.year = y.label;
 }
+export function schoolYear(date = today()) {
+    check(valid(date));
+    const start = Number(date.slice(0, 4)) - (Number(date.slice(5, 7)) <= 6 ? 1 : 0);
+    return {
+        label: start + '-' + (start + 1),
+        startsOn: start + '-10-01',
+        endsOn: start + 1 + '-06-01',
+    };
+}

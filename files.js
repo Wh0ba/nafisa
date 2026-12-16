@@ -1,7 +1,8 @@
 import { check, iraq, sections } from './domain.js';
-import { snapshot, replace, configure, roster, info } from './db.js';
-import { csv, fields, aliases, plan, seed, report } from './import.js';
+import { snapshot, replace, configure, info } from './db.js';
+import { csv, fields, aliases, plan, seed } from './import.js';
 import { pack, unpack, limit } from './backup.js';
+import { database, dbLimit, readDatabase, rosterRows } from './sqlite.js';
 import { el, button, input, field } from './ui.js';
 function download(file) {
     const a = el('a', 'حفظ في الملفات');
@@ -13,7 +14,7 @@ function download(file) {
             setTimeout(() => URL.revokeObjectURL(a.href), 60000);
         }
     });
-    observer.observe(document.querySelector('dialog'), {
+    observer.observe(document.body, {
         childList: true,
         subtree: true,
     });
@@ -21,10 +22,17 @@ function download(file) {
 }
 export function openFiles(ctx) {
     const { show, app, changed } = ctx;
+    if (ctx.mode !== 'import')
+        return sendDatabase(ctx);
     const pass = input('password'), message = el('p');
     message.setAttribute('role', 'status');
     pass.autocomplete = 'new-password';
-    const password = field('كلمة المرور (٨ أحرف على الأقل)', pass);
+    const password = field('كلمة مرور النسخة القديمة', pass);
+    password.hidden = true;
+    function fileReset() {
+        pass.value = '';
+        password.hidden = true;
+    }
     function task(text, fn) {
         const b = button(text, async () => {
             b.disabled = true;
@@ -38,7 +46,7 @@ export function openFiles(ctx) {
                 message.textContent =
                     e instanceof Error && /[ء-ي]/.test(e.message)
                         ? e.message
-                        : 'تعذرت العملية. تحققي من الملف وكلمة المرور والمساحة';
+                        : 'تعذرت العملية. تحققي من الملف والمساحة';
             }
             finally {
                 b.disabled = false;
@@ -48,75 +56,15 @@ export function openFiles(ctx) {
     }
     const select = el('select');
     for (const s of sections)
-        select.add(new Option(s, s, false, ctx.section === s));
-    if (ctx.mode !== 'import') {
-        const plain = input('checkbox'), out = el('div');
-        const prepare = task('تجهيز النسخة', async () => {
-            const secret = pass.value;
-            const localOnly = plain.checked;
-            pass.value = '';
-            if (localOnly) {
-                if (!confirm('الملف غير مشفر، يمكن لأي شخص فتحه. متابعة؟'))
-                    return;
-            }
-            else
-                check(secret.length >= 8, 'كلمة المرور قصيرة');
-            const data = await snapshot(), a = data.settings;
-            const content = await pack(data, localOnly ? '' : secret);
-            const file = new File([content], 'nafisa-attendance_' + iraq() + (localOnly ? '.json' : '.backup.json'), { type: 'application/json' });
-            const result = el('p', 'تم التجهيز فقط · ' + iraq());
-            const nodes = [result, download(file)];
-            if (ctx.mode === 'share' && !localOnly)
-                nodes.push(button('إرسال نسخة', async () => {
-                    try {
-                        if (!navigator.canShare?.({ files: [file] }))
-                            throw Error();
-                        await navigator.share({
-                            files: [file],
-                            title: 'نسخة سجل الغيابات',
-                        });
-                        result.textContent =
-                            'تم تمرير الملف للمشاركة دون تأكيد وصوله أو حفظه';
-                    }
-                    catch (e) {
-                        if (e.name !== 'AbortError')
-                            result.textContent = 'احفظي في الملفات ثم شاركي يدوياً';
-                    }
-                }));
-            nodes.push(message, task('أؤكد أنني احتفظت بالنسخة', async () => {
-                const current = (await info()).app;
-                check(current.token === a.token, 'توجد تغييرات أحدث، جهزي نسخة جديدة');
-                await configure({ ...a, saved: a.revision, confirmed: new Date().toISOString() }, false);
-                await changed();
-            }));
-            show('نسخة السجل', ...nodes);
-        });
-        const template = el('a', 'قالب الأسماء CSV'), json = el('a', 'قالب قاعدة البيانات');
-        template.href = './NAFISA_ROSTER_TEMPLATE.csv';
-        json.href = './NAFISA_DB_SEED_TEMPLATE.json';
-        template.download = 'NAFISA_ROSTER_TEMPLATE.csv';
-        json.download = 'NAFISA_DB_SEED_TEMPLATE.json';
-        show('تصدير', el('p', 'نسخة كاملة لكل الأعوام. لا يمكن استرجاع كلمة المرور، لا ترسليها مع الملف. اختاري مستلماً مخولاً فقط. يتطلب واتساب توفر التطبيق والاتصال للإرسال.'), password, field('حفظ محلي غير مشفر (بيانات حساسة)', plain), prepare, message, template, json, field('أسماء الشعبة فقط', select), task('تصدير أسماء CSV', async () => {
-            check(app.year, 'حددي العام الدراسي');
-            if (!confirm('قائمة غير مشفرة وليست نسخة احتياطية. متابعة؟'))
-                return;
-            const s = select.value, rows = await roster(app.year, s);
-            out.replaceChildren(download(new File([
-                report(rows.map((r) => [r.id, s[0], s[1], String(r.index), r.name])),
-            ], 'roster_' + iraq() + '.csv', { type: 'text/csv' })));
-        }), out);
-        return;
-    }
-    const file = input('file'), delimiter = el('select');
-    file.accept = '.csv,.json';
-    for (const [text, v] of [
-        ['تلقائي', ''],
-        ['فاصلة', ','],
-        ['منقوطة', ';'],
-        ['جدولة', '\t'],
-        ['عربية', '،'],
-    ])
-        delimiter.add(new Option(text, v));
+        select.add(new Option(s, s, false, false));
+    const file = input('file');
+    file.accept = '.db,.sqlite,.csv,.json';
+    file.onchange = () => {
+        fileReset();
+        message.textContent = '';
+        if (/\.(db|sqlite)$/i.test(file.files?.[0]?.name ?? ''))
+            read.click();
+    };
     function preview(data, summary, restore = false) {
         const view = el('pre', summary);
         const confirmButton = task(restore ? 'استبدال جميع البيانات' : 'اعتماد الاستيراد', async () => {
@@ -135,12 +83,30 @@ export function openFiles(ctx) {
     }
     const read = task('قراءة الملف', async () => {
         const f = file.files?.[0];
-        check(f && f.size <= limit, 'اختاري ملفاً حتى 20 ميغابايت');
-        const raw = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer());
+        check(f && f.size <= dbLimit, 'اختاري ملفاً حتى 20 ميغابايت');
+        const contents = await f.arrayBuffer();
+        const isDB = /\.(db|sqlite)$/i.test(f.name) ||
+            new TextDecoder().decode(contents.slice(0, 15)) === 'SQLite format 3';
+        check(isDB || f.size <= limit);
+        if (isDB && new DataView(contents).getUint32(60) === 0) {
+            const rows = rosterRows(contents);
+            const data = await snapshot();
+            preview(data, plan(data, rows));
+            return;
+        }
+        const raw = isDB
+            ? readDatabase(contents)
+            : new TextDecoder('utf-8', { fatal: true }).decode(contents);
         const secret = pass.value;
         pass.value = '';
         if (raw.trimStart().startsWith('{')) {
             const obj = JSON.parse(raw);
+            if (obj.format === 'nafisa-encrypted' && !secret) {
+                password.hidden = false;
+                pass.focus();
+                message.textContent = 'أدخلي كلمة مرور النسخة القديمة';
+                return;
+            }
             if (obj.format === 'nafisa-attendance-seed') {
                 const data = await snapshot();
                 preview(data, seed(data, obj));
@@ -160,7 +126,7 @@ export function openFiles(ctx) {
             return;
         }
         check(app.year, 'حددي العام الدراسي أولاً');
-        const [head, ...rows] = csv(raw, delimiter.value);
+        const [head, ...rows] = csv(raw);
         for (const [i, h] of head.entries())
             if (['year', 'school_year', 'العام الدراسي'].includes(h)) {
                 const bad = rows.findIndex((r) => r[i] !== app.year);
@@ -188,5 +154,80 @@ export function openFiles(ctx) {
             preview(data, plan(data, values));
         }), button('اختيار ملف آخر', () => openFiles(ctx)));
     });
-    show('استيراد', field('ملف CSV أو JSON', file), field('فاصل CSV', delimiter), password, read, message, button('إعداد العام الدراسي', ctx.settings));
+    show('استيراد', field('اختيار ملف السجل', file), password, read, message);
+}
+let preparing = false;
+async function sendDatabase(ctx) {
+    if (preparing)
+        return;
+    preparing = true;
+    const status = document.querySelector('#notice');
+    const dialog = document.querySelector('dialog');
+    const target = dialog.open ? dialog : status;
+    const note = el('span', 'جارٍ تجهيز النسخة…');
+    if (dialog.open)
+        dialog.append(note);
+    else
+        status.replaceChildren(note);
+    try {
+        const data = await snapshot();
+        const a = data.settings;
+        const bytes = database(await pack(data, ''));
+        const file = new File([bytes], 'nafisa_' + iraq() + '.db', {
+            type: 'application/octet-stream',
+        });
+        const link = download(file);
+        const confirmSaved = button('تأكيد الحفظ', async () => {
+            try {
+                const current = (await info()).app;
+                check(current.token === a.token);
+                await configure({ ...a, saved: a.revision, confirmed: new Date().toISOString() }, false);
+                await ctx.changed();
+            }
+            catch {
+                note.textContent = 'تعذر التأكيد، صدّري نسخة حديثة';
+            }
+        });
+        if (!note.isConnected)
+            return;
+        note.textContent = 'نسخة بدون كلمة مرور';
+        if (ctx.mode === 'export') {
+            target.append(link);
+            link.click();
+            if (target === status)
+                target.append(confirmSaved);
+            return;
+        }
+        async function share() {
+            let supported = false;
+            try {
+                supported = navigator.canShare?.({ files: [file] }) ?? false;
+                if (!supported)
+                    throw Error();
+                await navigator.share({ files: [file], title: 'نسخة سجل الغيابات' });
+                note.textContent = 'تم فتح المشاركة';
+                if (note.isConnected)
+                    target.append(confirmSaved);
+            }
+            catch (e) {
+                if (e.name === 'AbortError') {
+                    note.remove();
+                    return;
+                }
+                note.textContent = 'احفظي النسخة في الملفات للمشاركة يدوياً';
+                const retry = button('إرسال نسخة', () => {
+                    dialog.close();
+                    void share();
+                });
+                ctx.show('نسخة السجل', el('p', 'نسخة بدون كلمة مرور'), link, ...(supported ? [retry] : []), confirmSaved);
+            }
+        }
+        await share();
+    }
+    catch {
+        note.textContent = 'تعذر تجهيز النسخة. أعيدي المحاولة';
+    }
+    finally {
+        preparing = false;
+    }
 }
