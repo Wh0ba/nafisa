@@ -80,7 +80,7 @@ export function openFiles(ctx) {
             await replace(data, app.token, restore);
             await changed();
         });
-        show('معاينة', view, message, confirmButton, button('تصحيح واختيار ملف آخر', () => openFiles(ctx)), button('تصدير البيانات الحالية أولاً', () => openFiles({ ...ctx, mode: 'export' })));
+        show('معاينة', view, message, confirmButton, button('تصحيح واختيار ملف آخر', () => openFiles(ctx)), button('حفظ البيانات الحالية أولاً', () => openFiles({ ...ctx, mode: 'save' })));
     }
     const read = task('قراءة الملف', async () => {
         const f = file.files?.[0];
@@ -192,7 +192,7 @@ async function sendDatabase(ctx) {
         if (!note.isConnected)
             return;
         note.textContent = 'نسخة بدون كلمة مرور';
-        if (ctx.mode === 'export') {
+        if (ctx.mode === 'save') {
             target.append(link);
             link.click();
             if (target === status)
@@ -215,7 +215,7 @@ async function sendDatabase(ctx) {
                     note.remove();
                     return;
                 }
-                note.textContent = 'احفظي النسخة في الملفات للمشاركة يدوياً';
+                note.textContent = 'احفظي النسخة في الملفات ثم شاركيها عبر واتساب';
                 const retry = button('إرسال نسخة', () => {
                     dialog.close();
                     void share();

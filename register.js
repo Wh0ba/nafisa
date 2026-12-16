@@ -47,9 +47,19 @@ export async function register(root, y, section, a, save, share, idle, signal) {
         focused?.firstElementChild?.setAttribute('aria-pressed', 'true');
         area.scrollTop += anchor.offsetTop - top;
     }
+    const digits = new Intl.NumberFormat(locale, { useGrouping: false });
+    const counters = [];
+    function showCount(counter, n) {
+        counter.textContent = digits.format(n);
+        counter.ariaLabel = 'غيابات العام ' + counter.textContent;
+    }
     const rows = students.map((s) => {
         const row = el('div', '', 'row'), name = el('button', '', 'name');
-        name.append(el('small', s.index.toLocaleString(locale, { useGrouping: false })), document.createTextNode(s.name));
+        const counter = el('span', '', 'absence-count');
+        counter.setAttribute('role', 'img');
+        showCount(counter, s.absences);
+        counters.push(counter);
+        name.append(el('small', s.index.toLocaleString(locale, { useGrouping: false })), el('span', s.name, 'student-name'), counter);
         name.setAttribute('aria-pressed', 'false');
         row.append(name);
         area.append(row);
@@ -132,17 +142,24 @@ export async function register(root, y, section, a, save, share, idle, signal) {
     earlier.ariaLabel = 'يوم الدوام السابق';
     later.ariaLabel = 'يوم الدوام التالي';
     const arrows = el('div', '', 'day-nav');
-    arrows.append(earlier, later);
-    corner.append(arrows);
+    const period = el('span');
+    arrows.append(earlier, period, later);
+    head.append(arrows);
+    corner.append(el('small', 'التسلسل · الاسم · الغياب'));
     function renderSlots() {
         date.value = dates[center];
         months.value = dates[center].slice(0, 7);
         earlier.disabled = center === 0;
         later.disabled = center === dates.length - 1;
         const mid = Math.floor(count / 2);
+        const firstDay = dates[Math.max(0, center - mid)], lastDay = dates[Math.min(dates.length - 1, center + mid)];
+        const cross = firstDay.slice(0, 7) !== lastDay.slice(0, 7);
+        period.textContent = cross
+            ? firstDay.slice(0, 7) + ' / ' + lastDay.slice(0, 7)
+            : month.format(utc(dates[center]));
         for (let j = 0; j < count; j++) {
             const d = dates[center + j - mid];
-            const h = head.children[j + 1];
+            const h = head.children[j + 2];
             const tone = !d
                 ? 'inactive'
                 : d === now
@@ -159,9 +176,8 @@ export async function register(root, y, section, a, save, share, idle, signal) {
                 const t = utc(d);
                 h.ariaLabel = full.format(t);
                 h.dataset.date = d;
-                h.children[0].textContent = month.format(t);
-                h.children[1].textContent = number.format(t);
-                h.children[2].textContent = weekday.format(t);
+                h.children[0].textContent = number.format(t);
+                h.children[1].textContent = weekday.format(t);
             }
             else {
                 h.ariaLabel = 'خارج العام الدراسي';
@@ -250,12 +266,13 @@ export async function register(root, y, section, a, save, share, idle, signal) {
         count = visible;
         area.style.setProperty('--columns', String(count));
         for (const [k, row] of [head, ...rows].entries()) {
-            while (row.children.length > count + 1)
+            const total = count + (k === 0 ? 2 : 1);
+            while (row.children.length > total)
                 row.lastElementChild.remove();
-            while (row.children.length < count + 1) {
+            while (row.children.length < total) {
                 if (k === 0) {
                     const h = el('div', '', 'day');
-                    h.append(el('small'), el('b'), el('span'));
+                    h.append(el('b'), el('span'));
                     row.append(h);
                 }
                 else {
@@ -310,7 +327,7 @@ export async function register(root, y, section, a, save, share, idle, signal) {
             drag = true;
             if (focused)
                 focusRow();
-            if (dy > dx)
+            if (onName && dy > dx)
                 verticalIntent();
         }
     };
@@ -321,13 +338,6 @@ export async function register(root, y, section, a, save, share, idle, signal) {
         const dx = e.clientX - startX, dy = e.clientY - startY;
         if (Math.max(Math.abs(dx), Math.abs(dy)) > 9)
             drag = true;
-        if (!vertical &&
-            !onName &&
-            Math.abs(dx) >= 28 &&
-            Math.abs(dx) > Math.abs(dy) * 1.5) {
-            move(Math.sign(dx) *
-                Math.min(count, Math.max(1, Math.round(Math.abs(dx) / 65))));
-        }
     }, { signal });
     area.onpointercancel = () => {
         active = null;
@@ -340,17 +350,12 @@ export async function register(root, y, section, a, save, share, idle, signal) {
             verticalIntent();
         }
     }, { passive: true });
-    let wheelAt = -Infinity;
     area.addEventListener('wheel', (e) => {
         if (e.ctrlKey)
             return;
         onName = nameTarget(e);
-        if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        if (!onName || Math.abs(e.deltaX) > Math.abs(e.deltaY))
             e.preventDefault();
-            if (performance.now() - wheelAt > 140)
-                move(-Math.sign(e.deltaX));
-            wheelAt = performance.now();
-        }
         else if (e.deltaY)
             verticalIntent();
     }, { passive: false });
@@ -379,6 +384,10 @@ export async function register(root, y, section, a, save, share, idle, signal) {
             return;
         const s = students[Number(b.dataset.student)], d = b.dataset.date, k = s.id + '|' + d;
         const from = marks.get(k) ?? null, to = next(from, d);
+        if (d <= now && (from === 'G' || to === 'G')) {
+            s.absences += to === 'G' ? 1 : -1;
+            showCount(counters[Number(b.dataset.student)], s.absences);
+        }
         marks.set(k, to);
         paint(b, s.name, d, to);
         save(s.id, d, from, to);

@@ -16,7 +16,7 @@ function request(r) {
     });
 }
 export async function start() {
-    const r = indexedDB.open('nafisa', 2);
+    const r = indexedDB.open('nafisa', 3);
     r.onupgradeneeded = (e) => {
         const b = r.result;
         if (e.oldVersion < 1) {
@@ -28,8 +28,12 @@ export async function start() {
             t.objectStore('attendance').createIndex('date', ['year', 'date']);
         }
         const a = r.transaction.objectStore('attendance');
-        a.createIndex('student', ['year', 'id']);
-        a.createIndex('origin', ['year', 'section', 'date']);
+        if (e.oldVersion < 2) {
+            a.createIndex('student', ['year', 'id']);
+            a.createIndex('origin', ['year', 'section', 'date']);
+        }
+        if (e.oldVersion < 3)
+            a.createIndex('yearStudentMark', ['year', 'id', 'mark', 'date']);
     };
     db = await request(r);
     db.onversionchange = () => db.close();
@@ -69,11 +73,14 @@ export const snapshot = () => run(false, async (s) => Object.fromEntries(await P
 ]))));
 export const roster = (year, section) => run(false, async (s) => {
     const rows = await request(s('enrollments').index('class').getAll([year, section]));
+    const index = s('attendance').index('yearStudentMark');
+    const through = today();
     return Promise.all(rows
         .filter((x) => x.active)
         .sort((a, b) => a.index - b.index)
         .map(async (x) => ({
         ...x,
+        absences: await request(index.count(IDBKeyRange.bound([year, x.id, 'G', ''], [year, x.id, 'G', through]))),
         ...(await request(s('students').get(x.id))),
     })));
 });

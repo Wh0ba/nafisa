@@ -144,19 +144,27 @@ function home(empty) {
             : 'حددي العام أولاً أو استعيدي نسخة من استيراد'));
     }
     const actions = el('div', '', 'actions');
-    for (const mode of ['import', 'export']) {
-        const b = button(mode === 'import' ? 'استيراد' : 'تصدير', () => files(mode));
+    const whatsapp = el('a', 'تصدير');
+    whatsapp.href =
+        'whatsapp://send?text=' + encodeURIComponent('نسخة سجل الغيابات');
+    whatsapp.ariaLabel = 'تصدير عبر واتساب، أرفقي الملف المحفوظ يدوياً';
+    for (const mode of ['import', 'save', 'whatsapp']) {
+        const b = mode === 'whatsapp'
+            ? whatsapp
+            : button(mode === 'import' ? 'استيراد' : 'حفظ', () => files(mode));
         const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         svg.setAttribute('aria-hidden', 'true');
         svg.setAttribute('viewBox', '0 0 18 18');
         const path = document.createElementNS(svg.namespaceURI, 'path');
-        path.setAttribute('d', 'M2 11v5h14v-5 ' +
-            (mode === 'import' ? 'M9 1v11M5 8l4 4 4-4' : 'M9 13V2M5 6l4-4 4 4'));
+        path.setAttribute('d', mode === 'save'
+            ? 'M2 2h11l3 3v11H2z M5 2v5h7V2 M5 16v-6h8v6'
+            : 'M2 11v5h14v-5 ' +
+                (mode === 'import' ? 'M9 1v11M5 8l4 4 4-4' : 'M9 13V2M5 6l4-4 4 4'));
         svg.append(path);
         b.prepend(svg);
         actions.append(b);
     }
-    main.append(actions, el('small', app.saved !== app.revision
+    main.append(actions, el('small', 'للتصدير عبر واتساب، احفظي النسخة ثم أرفقيها من الملفات.'), el('small', app.saved !== app.revision
         ? 'توجد تغييرات لم تُنسخ · احتفظي بنسخة اليوم'
         : 'احتفظي بنسخة آمنة يومياً'));
     if (app.confirmed)

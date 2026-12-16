@@ -189,7 +189,9 @@ h1 {
   gap: 10px;
   margin-top: 6px;
 }
-.actions button {
+.actions > * {
+  padding-inline: 4px;
+  gap: 4px;
   flex: 1;
   background: #f7f2f3;
 }
@@ -331,16 +333,35 @@ dialog select {
   padding-block: 4px;
 }
 .head strong {
+  grid-column: 1;
+  grid-row: 1/3;
   display: grid;
+  align-content: center;
   align-items: center;
   padding: 8px;
 }
+.head strong small {
+  color: #efdce5;
+}
 .day-nav {
+  grid-row: 1;
+  grid-column: 2/-1;
   display: flex;
+  align-items: center;
+  padding: 0 1.5px 4px;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  min-height: 48px;
   gap: 6px;
-  justify-content: center;
+  justify-content: space-between;
+}
+.day-nav span {
+  overflow-wrap: anywhere;
+  direction: ltr;
 }
 .day-nav button {
+  font-size: 1.25rem;
+  flex: none;
   color: white;
   background: transparent;
   border-color: #80848c;
@@ -387,7 +408,6 @@ dialog select {
 .day > * {
   max-width: 100%;
 }
-.day small,
 .day span {
   display: grid;
   place-items: center;
@@ -396,13 +416,10 @@ dialog select {
 .day span {
   min-height: 2.8em;
 }
-.day small {
-  min-height: 4.2em;
-  font-size: 0.72rem;
-  color: inherit;
-}
+
 .day b {
-  font-size: 1rem;
+  white-space: nowrap;
+  font-size: 0.9rem;
 }
 .day.center {
   box-shadow: inset 0 -3px var(--fg);
@@ -411,7 +428,7 @@ dialog select {
   user-select: none;
   -webkit-user-select: none;
   font-size: 1.25rem;
-  touch-action: pan-y;
+  touch-action: none;
 }
 .today {
   --bg: #dff4e5;
@@ -564,4 +581,30 @@ label[hidden] {
 }
 .roster-search input:focus {
   outline-offset: -3px;
+}
+
+button.name {
+  gap: 4px;
+  padding-inline: 4px;
+}
+.student-name {
+  flex: 1;
+  min-width: 0;
+}
+.absence-count {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 1.65rem;
+  min-height: 1.65rem;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: #f4e0e7;
+  color: #783741;
+  font-size: 0.86rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.head {
+  touch-action: none;
 }
